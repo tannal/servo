@@ -24,7 +24,7 @@ use webrender_api::units::{LayoutPoint, LayoutRect, LayoutSize, RectExt};
 use crate::display_list::clip::{Clip, ClipId};
 use crate::display_list::paint_traversal::{PaintTraversal, PaintTraversalHandler};
 use crate::display_list::{StackingContext, StackingContextTree, ToWebRender, TraversalState};
-use crate::fragment_tree::{BoxFragmentWithStyle, Fragment, FragmentFlags, TextFragment};
+use crate::fragment_tree::{BoxFragmentWithStyle, Fragment, FragmentFlags, MathFragmentKind, TextFragment};
 use crate::geom::PhysicalRect;
 use crate::style_ext::ComputedValuesExt;
 
@@ -215,6 +215,15 @@ impl PaintTraversalHandler for HitTest<'_> {
     ) {
         Fragment::Text(fragment.clone()).hit_test(state, self);
     }
+    
+    fn visit_math(
+        &mut self,
+        state: &TraversalState,
+        fragment: &Arc<crate::fragment_tree::MathFragment>,
+    ) {
+        Fragment::Box(fragment.box_fragment.clone()).hit_test(state, self);
+        Fragment::Math(fragment.clone()).hit_test(state, self);
+    }
 }
 
 impl Clip {
@@ -321,6 +330,17 @@ impl Fragment {
                 box_fragment.base.flags,
                 CursorKind::Default,
             ),
+            Fragment::Math(math_fragment) => {
+                let box_fragment = &math_fragment.box_fragment;
+                hit_test_fragment_inner(
+                    &box_fragment.style(),
+                    box_fragment.border_rect(),
+                    box_fragment.border_radius(),
+                    box_fragment.base.flags,
+                    CursorKind::Default,
+                )
+            },
+            ),
             Fragment::Text(text) => {
                 let style = text.style();
                 hit_test_fragment_inner(
@@ -390,7 +410,7 @@ fn cursor(style: &ComputedValues, auto_cursor: CursorKind) -> Cursor {
     match cursor {
         CursorKind::Auto => unreachable!("Should be resolved above"),
         CursorKind::None => Cursor::None,
-        CursorKind::Default => Cursor::Default,
+        CursorKind::Default => CursorKind::Default,
         CursorKind::Pointer => Cursor::Pointer,
         CursorKind::ContextMenu => Cursor::ContextMenu,
         CursorKind::Help => Cursor::Help,

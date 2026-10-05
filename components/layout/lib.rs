@@ -35,6 +35,8 @@ mod sizing;
 mod style_ext;
 pub mod table;
 mod traversal;
+pub(crate) mod wasm_container;
+pub(crate) mod wasm_layout;
 
 pub use cell::ArcRefCell;
 pub(crate) use flow::BoxTree;
