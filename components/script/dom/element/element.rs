@@ -48,6 +48,7 @@ use selectors::matching::ElementSelectorFlags;
 use selectors::parser::SelectorList;
 use selectors::sink::Push;
 use servo_arc::{Arc as ServoArc, ArcBorrow as ServoArcBorrow};
+use servo_config::pref;
 use servo_url::ServoUrl;
 use style::applicable_declarations::ApplicableDeclarationBlock;
 use style::attr::{AttrValue, LengthOrPercentageOrAuto};
@@ -5382,6 +5383,13 @@ impl VirtualMethods for Element {
                                 document.unregister_element_name(&value);
                             }
                         },
+                    }
+                }
+            },
+            local_name!("class") => {
+                if pref!(dom_wasm_tailwindcss_enabled) {
+                    if let AttributeMutation::Set(_) = mutation {
+                        doc.note_tailwind_classes(attr.value().as_tokens());
                     }
                 }
             },
