@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "components/media/examples",
+    "components/pdf",
     "components/svg",
     "components/xpath",
     "ffi/capi",
@@ -149,6 +150,7 @@ keyboard-types = { version = "0.8.3", features = ["serde", "webdriver"] }
 kurbo = { version = "0.13.1", features = ["euclid"] }
 libc = "0.2"
 log = "0.4.32"
+lopdf = "0.45.0"
 mach2 = "0.7"
 malloc_size_of_derive = "0.1"
 markup5ever = "0.40"
@@ -281,6 +283,7 @@ vello_cpu = { version = "0.2.0", features = ["multithreading"] }
 walkdir = "2.5"
 warp = "0.4.2"
 wasmtime = { version = "49.0.0", default-features = false, features = ["runtime", "component-model", "cranelift", "std", "parallel-compilation"] }
+wasmtime-wasi = { version = "49.0.0", default-features = false, features = ["p2"] }
 web_atoms = "0.3.0"
 webdriver = "0.54.0"
 webpki-roots = "1.0"
