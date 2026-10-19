@@ -340,7 +340,6 @@ impl Fragment {
                     CursorKind::Default,
                 )
             },
-            ),
             Fragment::Text(text) => {
                 let style = text.style();
                 hit_test_fragment_inner(
