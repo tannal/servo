@@ -80,6 +80,18 @@ pub enum TypographicMode {
     Vertical,
 }
 
+pub struct MathConstants {
+    pub axis_height: Au,
+    pub rule_thickness: Au,
+    pub num_shift_up: Au,
+    pub num_gap_min: Au,
+    pub denom_shift_down: Au,
+    pub denom_gap_min: Au,
+    pub stack_top_shift_up: Au,
+    pub stack_bottom_shift_down: Au,
+    pub stack_gap_min: Au,
+}
+
 // PlatformFont encapsulates access to the platform's font API,
 // e.g. quartz, FreeType. It provides access to metrics and tables
 // needed by the text shaper as well as access to the underlying font
@@ -195,9 +207,9 @@ impl FontMetrics {
     /// Whether or not the block metrics of the two `FontMetrics` instances differ in a way
     /// that requires the resulting block size of a containing inline box to change.
     pub fn block_metrics_meaningfully_differ(&self, other: &Self) -> bool {
-        self.ascent != other.ascent ||
-            self.descent != other.descent ||
-            self.line_height != other.line_height
+        self.ascent != other.ascent
+            || self.descent != other.descent
+            || self.line_height != other.line_height
     }
 }
 
@@ -229,10 +241,10 @@ impl malloc_size_of::MallocSizeOf for CachedShapeData {
             .iter()
             .map(|(key, value)| key.size_of(ops) + (*value).size_of(ops))
             .sum::<usize>();
-        self.glyph_advances.size_of(ops) +
-            self.glyph_bounds.size_of(ops) +
-            self.glyph_indices.size_of(ops) +
-            shaped_text_size
+        self.glyph_advances.size_of(ops)
+            + self.glyph_bounds.size_of(ops)
+            + self.glyph_indices.size_of(ops)
+            + shaped_text_size
     }
 }
 
@@ -321,13 +333,14 @@ impl malloc_size_of::MallocSizeOf for Font {
     fn size_of(&self, ops: &mut malloc_size_of::MallocSizeOfOps) -> usize {
         // TODO: Collect memory usage for platform fonts and for shapers.
         // This skips the template, because they are already stored in the template cache.
-        self.horizontal_metrics.conditional_size_of(ops) +
-            self.horizontal_baselines.conditional_size_of(ops) +
-            self.vertical_metrics.conditional_size_of(ops) +
-            self.vertical_baselines.conditional_size_of(ops) +
-            self.descriptor.size_of(ops) +
-            self.cached_shape_data.read().size_of(ops) +
-            self.font_instance_key
+        self.horizontal_metrics.conditional_size_of(ops)
+            + self.horizontal_baselines.conditional_size_of(ops)
+            + self.vertical_metrics.conditional_size_of(ops)
+            + self.vertical_baselines.conditional_size_of(ops)
+            + self.descriptor.size_of(ops)
+            + self.cached_shape_data.read().size_of(ops)
+            + self
+                .font_instance_key
                 .read()
                 .values()
                 .map(|key| key.size_of(ops))
@@ -471,14 +484,14 @@ impl Font {
         if descriptor.synthesis_style == FontSynthesisStyle::None {
             return false;
         }
-        if descriptor.synthesis_style == FontSynthesisStyle::ObliqueOnly &&
-            descriptor.style == FontStyle::ITALIC
+        if descriptor.synthesis_style == FontSynthesisStyle::ObliqueOnly
+            && descriptor.style == FontStyle::ITALIC
         {
             return false;
         }
         // Only apply synthetic oblique if the font does not claim to be italic or oblique.
-        if template_descriptor.style.0 != FontStyle::NORMAL ||
-            template_descriptor.style.1 != FontStyle::NORMAL
+        if template_descriptor.style.0 != FontStyle::NORMAL
+            || template_descriptor.style.1 != FontStyle::NORMAL
         {
             return false;
         }
@@ -501,6 +514,49 @@ impl Font {
             None => variation_axes.intersects(VariationAxes::SLNT | VariationAxes::ITAL),
         };
         !style_is_variable
+    }
+
+    pub fn math_constants(&self, is_display: bool) -> Option<MathConstants> {
+        use read_fonts::FontRead;
+        use read_fonts::tables::math::{Math, MathValueRecord};
+        let table = self.table_for_tag(Tag::new(b"MATH"))?;
+        let c = Math::read(table.buffer().into())
+            .ok()?
+            .math_constants()
+            .ok()?;
+        let scale = self.descriptor.pt_size.to_f64_px() / self.skrifa_font().units_per_em() as f64;
+        let value =
+            |record: &MathValueRecord| Au::from_f64_px(f64::from(record.value().to_i16()) * scale);
+        let choose = |normal, display| value(if is_display { display } else { normal });
+        Some(MathConstants {
+            axis_height: value(c.axis_height()),
+            rule_thickness: value(c.fraction_rule_thickness()),
+            num_shift_up: choose(
+                c.fraction_numerator_shift_up(),
+                c.fraction_numerator_display_style_shift_up(),
+            ),
+            num_gap_min: choose(
+                c.fraction_numerator_gap_min(),
+                c.fraction_num_display_style_gap_min(),
+            ),
+            denom_shift_down: choose(
+                c.fraction_denominator_shift_down(),
+                c.fraction_denominator_display_style_shift_down(),
+            ),
+            denom_gap_min: choose(
+                c.fraction_denominator_gap_min(),
+                c.fraction_denom_display_style_gap_min(),
+            ),
+            stack_top_shift_up: choose(
+                c.stack_top_shift_up(),
+                c.stack_top_display_style_shift_up(),
+            ),
+            stack_bottom_shift_down: choose(
+                c.stack_bottom_shift_down(),
+                c.stack_bottom_display_style_shift_down(),
+            ),
+            stack_gap_min: choose(c.stack_gap_min(), c.stack_display_style_gap_min()),
+        })
     }
 
     /// A unique identifier for the font, allowing comparison.
@@ -804,9 +860,9 @@ impl Font {
 
     pub(crate) fn has_color_bitmap_or_colr_table(&self) -> bool {
         *self.has_color_bitmap_or_colr_table.get_or_init(|| {
-            self.table_for_tag(SBIX).is_some() ||
-                self.table_for_tag(CBDT).is_some() ||
-                self.table_for_tag(COLR).is_some()
+            self.table_for_tag(SBIX).is_some()
+                || self.table_for_tag(CBDT).is_some()
+                || self.table_for_tag(COLR).is_some()
         })
     }
 
@@ -877,8 +933,8 @@ fn synthesize_vertical_metric_from_horizontal(
         return None;
     }
     Some(
-        (value + horizontal_descent) / horizontal_ascent_descent * (vertical_half_extent * 2.0) -
-            vertical_half_extent,
+        (value + horizontal_descent) / horizontal_ascent_descent * (vertical_half_extent * 2.0)
+            - vertical_half_extent,
     )
 }
 
@@ -1025,11 +1081,11 @@ impl Font {
             font_variant_caps::T::Normal => codepoint,
             // The other values are behind `layout.css.font-variant-caps.all-values.enabled`
             // which Servo does not enable, so they are never parsed.
-            font_variant_caps::T::AllSmallCaps |
-            font_variant_caps::T::PetiteCaps |
-            font_variant_caps::T::AllPetiteCaps |
-            font_variant_caps::T::Unicase |
-            font_variant_caps::T::TitlingCaps => unreachable!(),
+            font_variant_caps::T::AllSmallCaps
+            | font_variant_caps::T::PetiteCaps
+            | font_variant_caps::T::AllPetiteCaps
+            | font_variant_caps::T::Unicase
+            | font_variant_caps::T::TitlingCaps => unreachable!(),
         };
         let glyph_index = self.handle.glyph_index(codepoint);
 
@@ -1198,8 +1254,8 @@ impl FontGroup {
 
         let options = FallbackFontSelectionOptions::new(codepoint, next_codepoint, language);
 
-        let should_look_for_small_caps = self.descriptor.variant == font_variant_caps::T::SmallCaps &&
-            options.character.is_ascii_lowercase();
+        let should_look_for_small_caps = self.descriptor.variant == font_variant_caps::T::SmallCaps
+            && options.character.is_ascii_lowercase();
         let font_or_synthesized_small_caps = |font: FontRef| {
             if should_look_for_small_caps && font.synthesized_small_caps.is_some() {
                 return font.synthesized_small_caps.clone();
@@ -1233,9 +1289,9 @@ impl FontGroup {
         }
 
         let fallback_key = FallbackKey::new(&options);
-        if let Some(fallback) = self.fallbacks.read().get(&fallback_key) &&
-            char_in_template(fallback.template.clone()) &&
-            font_has_glyph_and_presentation(fallback)
+        if let Some(fallback) = self.fallbacks.read().get(&fallback_key)
+            && char_in_template(fallback.template.clone())
+            && font_has_glyph_and_presentation(fallback)
         {
             return font_or_synthesized_small_caps(fallback.clone());
         }
@@ -1256,9 +1312,9 @@ impl FontGroup {
         let first_font = self.first(font_context);
         if let Some(fallback_template) = first_font
             .as_ref()
-            .and_then(|font| font.find_fallback_using_system_font_api(&options)) &&
-            let Some(fallback_font) = font_context.font(fallback_template, &self.descriptor) &&
-            font_has_glyph_and_presentation(&fallback_font)
+            .and_then(|font| font.find_fallback_using_system_font_api(&options))
+            && let Some(fallback_font) = font_context.font(fallback_template, &self.descriptor)
+            && font_has_glyph_and_presentation(&fallback_font)
         {
             let fallback_font = font_or_synthesized_small_caps(fallback_font);
             if let Some(fallback_font) = fallback_font.clone() {
@@ -1654,9 +1710,9 @@ fn compute_variations(
 
         // When both a `ital` and a `slnt` axis are available then we prefer `ital` for
         // `font-style: italic` and `slnt` for `font-style: oblique`.
-        let use_ital_axis = (variation_axes.contains(VariationAxes::ITAL) &&
-            clamped_font_style == FontStyle::ITALIC) ||
-            !variation_axes.contains(VariationAxes::SLNT);
+        let use_ital_axis = (variation_axes.contains(VariationAxes::ITAL)
+            && clamped_font_style == FontStyle::ITALIC)
+            || !variation_axes.contains(VariationAxes::SLNT);
         if use_ital_axis {
             add_variation(Variation {
                 tag: ITAL,
