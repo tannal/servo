@@ -1986,7 +1986,7 @@ impl FontMetricsProvider for LayoutFontMetricsProvider {
         vertical: bool,
         font: &Font,
         base_size: CSSPixelLength,
-        _flags: QueryFontMetricsFlags,
+        flags: QueryFontMetricsFlags,
     ) -> FontMetrics {
         let font_context = &self.0;
         let font_group = self
@@ -1996,6 +1996,11 @@ impl FontMetricsProvider for LayoutFontMetricsProvider {
         let Some(first_font) = font_group.first(font_context) else {
             return Default::default();
         };
+        let first_font_metrics = first_font.metrics();
+        let math_scales = flags
+            .contains(QueryFontMetricsFlags::NEEDS_MATH_SCALES)
+            .then(|| first_font.math_font_scales())
+            .flatten();
 
         let typographic_mode = if vertical {
             TypographicMode::Vertical
@@ -2046,8 +2051,10 @@ impl FontMetricsProvider for LayoutFontMetricsProvider {
             cap_height: None,
             ic_width,
             ascent: first_font_metrics.ascent.into(),
-            script_percent_scale_down: None,
-            script_script_percent_scale_down: None,
+            script_percent_scale_down: math_scales
+                .and_then(|scales| scales.script_percent_scale_down),
+            script_script_percent_scale_down: math_scales
+                .and_then(|scales| scales.script_script_percent_scale_down),
         }
     }
 

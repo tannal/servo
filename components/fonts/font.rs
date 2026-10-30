@@ -80,6 +80,14 @@ pub enum TypographicMode {
     Vertical,
 }
 
+/// Dimensionless MATH scaling ratios. Zero or missing values use the style
+/// engine's Core fallback; unlike positional constants these are not Au values.
+#[derive(Clone, Copy, Debug)]
+pub struct MathFontScales {
+    pub script_percent_scale_down: Option<f32>,
+    pub script_script_percent_scale_down: Option<f32>,
+}
+
 pub struct MathConstants {
     pub axis_height: Au,
     pub rule_thickness: Au,
@@ -556,6 +564,21 @@ impl Font {
                 c.stack_bottom_display_style_shift_down(),
             ),
             stack_gap_min: choose(c.stack_gap_min(), c.stack_display_style_gap_min()),
+        })
+    }
+
+    pub fn math_font_scales(&self) -> Option<MathFontScales> {
+        use read_fonts::FontRead;
+        use read_fonts::tables::math::Math;
+        let table = self.table_for_tag(Tag::new(b"MATH"))?;
+        let c = Math::read(table.buffer().into())
+            .ok()?
+            .math_constants()
+            .ok()?;
+        let ratio = |v: i16| (v > 0).then_some(f32::from(v) / 100.);
+        Some(MathFontScales {
+            script_percent_scale_down: ratio(c.script_percent_scale_down()),
+            script_script_percent_scale_down: ratio(c.script_script_percent_scale_down()),
         })
     }
 
