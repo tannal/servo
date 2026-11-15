@@ -212,6 +212,9 @@ impl AudioContext {
     }
 
     pub fn current_time(&self) -> f64 {
+        if self.state.get() == ProcessingState::Closed {
+            return 0.;
+        }
         let (tx, rx) = mpsc::channel();
         let _ = self.sender.send(AudioRenderThreadMsg::GetCurrentTime(tx));
         // The rendering thread is gone if the context was closed or the thread panicked.
