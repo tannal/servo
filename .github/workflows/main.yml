@@ -39,11 +39,11 @@ jobs:
         id: configuration
         run: |
           if [ "${{ github.event_name }}" = "pull_request" ]; then
-            ARGS="linux-unit-tests lint"
+            ARGS="linux-unit-tests lint fuzzing"
           elif [ "${{ github.event_name }}" = "push" ]; then
-            ARGS="bencher production-bencher coverage"
+            ARGS="bencher production-bencher coverage fuzzing"
           else
-            ARGS="fail-fast full"
+            ARGS="fail-fast full fuzzing"
           fi
           {
             echo 'result<<EOF'
