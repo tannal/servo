@@ -4,7 +4,7 @@
 
 use std::cell::Cell;
 
-use cssparser::{Parser, UnicodeRange};
+use cssparser::Parser;
 use dom_struct::dom_struct;
 use fonts::{FinishedWebFontLoad, FontFaceRuleInfo};
 use js::context::JSContext;
@@ -411,34 +411,7 @@ impl FontFaceSet {
     ) -> Vec<DomRoot<FontFace>> {
         let mut matching_fonts = Vec::default();
         for font in self.set_entries.borrow().iter() {
-            // CSS-connected font faces already have a parsed rule. For font faces created
-            // with the FontFace constructor, parse one from their family and descriptors.
-            let css_font_face_rule = font.css_font_face_rule();
-            let parsed_font_face_rule;
-            let descriptors = match css_font_face_rule.as_ref() {
-                Some(font_face_rule) => &font_face_rule.descriptors,
-                None => {
-                    let Ok(font_face_rule) = font.font_face_rule(global) else {
-                        continue;
-                    };
-                    parsed_font_face_rule = font_face_rule;
-                    &parsed_font_face_rule.descriptors
-                },
-            };
-
-            if descriptors
-                .font_family
-                .as_ref()
-                .is_none_or(|family| family != target_family)
-            {
-                continue;
-            }
-
-            if descriptors
-                .unicode_range
-                .as_ref()
-                .is_some_and(|ranges| !any_character_in_any_unicode_range(sample_text, ranges))
-            {
+            if !font.matches_family_and_text(target_family, sample_text) {
                 continue;
             }
 
@@ -648,15 +621,16 @@ impl FontFaceSetMethods<crate::DomTypeHolder> for FontFaceSet {
 
                 // Step 4.1. For all of the font faces in the font face list, call their load()
                 // method.
+                for font_face in &font_face_objects {
+                    font_face.Load(cx);
+                }
+
                 // Step 4.2. Resolve promise with the result of waiting for all of the
                 // [[FontStatusPromise]]s of each font face in the font face list, in order.
                 //
-                // TODO: These steps are not implemented. Instead we wait until all fonts
+                // TODO: These steps are not fully implemented. Instead we wait until all fonts
                 // are loaded by resolving the returned promise when
-                // `document.fonts.ready` is resolved. The return list of fonts will not
-                // be correct, but any code that waits on the promise will have
-                // conservatively consistent behavior. This is important for preventing
-                // intermittent results in WPT tests.
+                // `document.fonts.ready` is resolved.
                 let global = this.global();
                 let handler = PromiseNativeHandler::new(
                     cx,
@@ -678,7 +652,8 @@ impl FontFaceSetMethods<crate::DomTypeHolder> for FontFaceSet {
     }
 
     /// <https://drafts.csswg.org/css-font-loading/#dom-fontfaceset-check>
-    fn Check(&self, font: DOMString, text: DOMString) -> Fallible<bool> {
+    fn Check(&self, cx: &mut JSContext, font: DOMString, text: DOMString) -> Fallible<bool> {
+        self.flush_author_font_set(cx);
         // Step 1. Let font face set be the FontFaceSet object this method was called on.
 
         // Step 2. Find the matching font faces from font face set using the font and text
@@ -808,15 +783,4 @@ impl FontQueryParameters {
             families: font_family,
         })
     }
-}
-
-fn any_character_in_any_unicode_range(text: &str, unicode_ranges: &[UnicodeRange]) -> bool {
-    for character in text.chars() {
-        for unicode_range in unicode_ranges {
-            if (unicode_range.start..=unicode_range.end).contains(&(character as u32)) {
-                return true;
-            }
-        }
-    }
-    false
 }
