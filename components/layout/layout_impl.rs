@@ -121,6 +121,9 @@ static USER_AGENT_CSS: &[u8] = include_bytes!("./stylesheets/user-agent.css");
 /// A CSS file to style the user agent stylesheet in HTML documents.
 static HTML_MODE_CSS: &[u8] = include_bytes!("./stylesheets/html-mode.css");
 
+/// A CSS file to style the user agent stylesheet in MathML documents.
+static MATHML_CSS: &[u8] = include_bytes!("./stylesheets/mathml.css");
+
 /// A CSS file to style the Servo browser.
 static SERVO_CSS: &[u8] = include_bytes!("./stylesheets/servo.css");
 
@@ -1891,6 +1894,7 @@ fn get_ua_stylesheets(shared_lock: &SharedRwLock) -> Rc<UserAgentStylesheets> {
                         "presentational-hints.css",
                         PRESENTATIONAL_HINTS_CSS,
                     ),
+                    parse_ua_stylesheet(shared_lock, "mathml.css", MATHML_CSS),
                 ];
 
                 let html_mode_stylesheet =
@@ -1983,7 +1987,7 @@ impl FontMetricsProvider for LayoutFontMetricsProvider {
         vertical: bool,
         font: &Font,
         base_size: CSSPixelLength,
-        _flags: QueryFontMetricsFlags,
+        flags: QueryFontMetricsFlags,
     ) -> FontMetrics {
         let font_context = &self.0;
         let font_group = self
@@ -1993,6 +1997,11 @@ impl FontMetricsProvider for LayoutFontMetricsProvider {
         let Some(first_font) = font_group.first(font_context) else {
             return Default::default();
         };
+        let first_font_metrics = first_font.metrics();
+        let math_scales = flags
+            .contains(QueryFontMetricsFlags::NEEDS_MATH_SCALES)
+            .then(|| first_font.math_font_scales())
+            .flatten();
 
         let metrics_type = if vertical {
             FontMetricsType::Vertical
@@ -2043,8 +2052,10 @@ impl FontMetricsProvider for LayoutFontMetricsProvider {
             cap_height: None,
             ic_width,
             ascent: first_font_metrics.ascent.into(),
-            script_percent_scale_down: None,
-            script_script_percent_scale_down: None,
+            script_percent_scale_down: math_scales
+                .and_then(|scales| scales.script_percent_scale_down),
+            script_script_percent_scale_down: math_scales
+                .and_then(|scales| scales.script_script_percent_scale_down),
         }
     }
 
