@@ -118,8 +118,7 @@ impl MathTextBlock {
             containing_block,
         );
         let writing_mode = containing_block.style.writing_mode;
-        let content_size =
-            LogicalVec2::from_physical_size(&fragment.content_rect().size, writing_mode);
+        let content_size = fragment.logical_rect.size;
 
         let content_baseline = if self.is_mtable {
             // MathML Core §3.5: an mtable's baseline is centered on the math axis.
@@ -140,12 +139,12 @@ impl MathTextBlock {
             baselines.first.unwrap_or(content_size.block)
         };
 
-        let padding = LogicalSides::from_physical(&fragment.padding, writing_mode);
-        let border = LogicalSides::from_physical(&fragment.border, writing_mode);
+        let padding = LogicalSides::from_physical(&fragment.fragment.sides.padding, writing_mode);
+        let border = LogicalSides::from_physical(&fragment.fragment.sides.border, writing_mode);
         let pbm = PaddingBorderMargin {
             padding,
             border,
-            margin: LogicalSides::from_physical(&fragment.margin, writing_mode)
+            margin: LogicalSides::from_physical(&fragment.fragment.sides.margin, writing_mode)
                 .map(|value| AuOrAuto::LengthPercentage(*value)),
             padding_border_sums: (padding + border).sum(),
         };
@@ -157,24 +156,35 @@ impl MathTextBlock {
         // refine ink extents and populate italic correction / top accent attachment
         // from the OpenType MATH table and HarfBuzz glyph extents.
         if let Some(ch) = self.single_char {
+            let shaped_ch = if self
+                .base
+                .style
+                .get_inherited_text()
+                .text_transform
+                .case()
+                == style::values::specified::text::TextTransformCase::MathAuto
+            {
+                crate::flow::inline::text_transform::math_italic_transform(ch).unwrap_or(ch)
+            } else {
+                ch
+            };
             let font_group = layout_context
                 .font_context
                 .font_group(self.base.style.clone_font());
             if let Some(font) = font_group.first(&layout_context.font_context) {
-                if let Some(ext) = font.math_glyph_extents(ch) {
+                if let Some(ext) = font.math_glyph_extents(shaped_ch) {
                     content_metrics.ink_ascent = ext.ascent;
                     content_metrics.ink_descent = ext.descent;
                 }
-                content_metrics.italic_correction = font.math_char_italics_correction(ch);
-                content_metrics.top_accent_attachment = font.math_char_top_accent_attachment(ch);
+                content_metrics.italic_correction = font.math_char_italics_correction(shaped_ch);
+                content_metrics.top_accent_attachment =
+                    font.math_char_top_accent_attachment(shaped_ch);
             }
         }
 
         let metrics = content_metrics.with_padding_border_margin(&pbm);
 
-        fragment
-            .base
-            .translate_rect(pbm_sums.start_offset().to_physical_size(writing_mode));
+        fragment.logical_rect.start_corner += pbm_sums.start_offset();
         let final_baselines = if self.is_mtable {
             crate::formatting_contexts::Baselines {
                 first: Some(content_baseline),
@@ -183,18 +193,19 @@ impl MathTextBlock {
         } else {
             baselines
         };
-        fragment = fragment.with_baselines(final_baselines);
+        fragment.fragment = fragment.fragment.with_baselines(final_baselines);
         if fragment
+            .fragment
             .style()
-            .establishes_containing_block_for_absolute_descendants(fragment.base.flags)
+            .establishes_containing_block_for_absolute_descendants(fragment.fragment.base.flags)
         {
-            child_positioning_context.layout_collected_children(layout_context, &mut fragment);
+            child_positioning_context.layout_collected_children(layout_context, &mut fragment.fragment);
         }
-        let child_logical_rect = crate::geom::LogicalRect::from_physical_deprecated(
-            fragment.content_rect(),
-            containing_block,
+        let child_logical_rect = fragment.logical_rect;
+        let fragment = crate::fragment_tree::FragmentAndLogicalRect::new(
+            Fragment::Box(Arc::new(fragment.fragment)),
+            child_logical_rect,
         );
-        let fragment = Fragment::Box(Arc::new(fragment));
         child_positioning_context.adjust_static_position_of_hoisted_fragments(
             &child_logical_rect,
             writing_mode,

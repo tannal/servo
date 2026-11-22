@@ -13,7 +13,10 @@ use style::Zero;
 
 use crate::containing_block::{ContainingBlock, ContainingBlockSize};
 use crate::formatting_contexts::Baselines;
-use crate::fragment_tree::{BoxFragment, Fragment, MathPaintInfo};
+use crate::fragment_tree::{
+    BoxFragment, Fragment, FragmentAndLogicalRect, FragmentChildren, MathPaintInfo,
+    PhysicalBoxSides,
+};
 use crate::geom::{LogicalRect, LogicalVec2};
 use crate::layout_box_base::LayoutBoxBase;
 use crate::style_ext::PaddingBorderMargin;
@@ -153,7 +156,7 @@ impl MathBoxMetrics {
 #[derive(Clone)]
 pub(crate) struct MathLayoutResult {
     /// Accepted fragment subtree; only the caller decides its placement among siblings.
-    pub fragments: Vec<Fragment>,
+    pub fragments: Vec<FragmentAndLogicalRect>,
     /// Measurements corresponding to the returned subtree, available without walking it.
     pub metrics: MathBoxMetrics,
 }
@@ -239,31 +242,28 @@ impl MathLayoutResult {
     /// CSS fragment rather than introducing a separately styled fraction-bar child.
     pub fn from_content(
         base: &LayoutBoxBase,
-        containing_block: &ContainingBlock,
+        _containing_block: &ContainingBlock,
         pbm: &PaddingBorderMargin,
-        children: Vec<Fragment>,
+        children: Vec<FragmentAndLogicalRect>,
         metrics: MathBoxMetrics,
         paint_info: Option<MathPaintInfo>,
     ) -> Self {
         let writing_mode = base.style.writing_mode;
         let margin = pbm.margin.auto_is(Au::zero);
         let insets = pbm.padding + pbm.border + margin;
-        let content_rect = LogicalRect {
+        let logical_rect = LogicalRect {
             start_corner: LogicalVec2 {
                 inline: insets.inline_start,
                 block: insets.block_start,
             },
             size: metrics.size,
-        }
-        .as_physical_deprecated(containing_block);
+        };
         let fragment = BoxFragment::new(
             base.base_fragment_info.clone(),
             base.style.clone(),
-            crate::fragment_tree::FragmentChildren::PhysicalDeprecated(children),
-            content_rect,
-            pbm.padding.to_physical(writing_mode),
-            pbm.border.to_physical(writing_mode),
-            margin.to_physical(writing_mode),
+            FragmentChildren(children),
+            metrics.size.to_physical_size(writing_mode),
+            PhysicalBoxSides::from_pbm(pbm, margin, writing_mode),
             None,
         )
         .with_baselines(Baselines {
@@ -272,7 +272,10 @@ impl MathLayoutResult {
         })
         .with_math_paint_info(paint_info);
         Self {
-            fragments: vec![Fragment::Box(fragment.into())],
+            fragments: vec![FragmentAndLogicalRect::new(
+                Fragment::Box(fragment.into()),
+                logical_rect,
+            )],
             metrics: metrics.with_padding_border_margin(pbm),
         }
     }
