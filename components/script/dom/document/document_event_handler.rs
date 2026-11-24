@@ -1993,6 +1993,9 @@ impl DocumentEventHandler {
             // area is changed during a composition event.
             DomRoot::from_ref(element)
         };
+        if crate::parley_editor::handle_ime_event(cx, focused_element.upcast(), &event) {
+            return InputEventResult::Consumed;
+        }
         let editing_host = document.editing_context(cx.no_gc(), focused_element.upcast());
         let mut result = InputEventResult::empty();
         match &event {
