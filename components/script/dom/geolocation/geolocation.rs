@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 use std::cell::Cell;
+use std::rc::Rc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use dom_struct::dom_struct;
@@ -25,7 +26,7 @@ use script_bindings::codegen::GenericBindings::PermissionStatusBinding::{
 };
 use script_bindings::codegen::GenericBindings::WindowBinding::WindowMethods;
 use script_bindings::domstring::DOMString;
-use script_bindings::reflector::{Reflector, reflect_dom_object};
+use script_bindings::reflector::{Reflector, reflect_weak_referenceable_dom_object};
 use script_bindings::root::DomRoot;
 use servo_base::generic_channel::GenericCallback;
 
@@ -36,6 +37,7 @@ use crate::dom::bindings::root::MutNullableDom;
 use crate::dom::geolocationposition::GeolocationPosition;
 use crate::dom::geolocationpositionerror::GeolocationPositionError;
 use crate::dom::globalscope::GlobalScope;
+use crate::dom::globalscope::lifecycle::ContextLifecycleObserver;
 use crate::dom::permissions::{
     AsyncPermissionRequest, descriptor_permission_state, record_permission_request_result,
     request_permission_to_use_async,
@@ -182,7 +184,10 @@ impl Geolocation {
     }
 
     pub(crate) fn new(cx: &mut JSContext, global: &GlobalScope) -> DomRoot<Self> {
-        reflect_dom_object(cx, Box::new(Self::new_inherited()), global)
+        let geolocation =
+            reflect_weak_referenceable_dom_object(cx, Rc::new(Self::new_inherited()), global);
+        global.add_lifecycle_observer(&*geolocation);
+        geolocation
     }
 
     fn register_request(
@@ -261,9 +266,9 @@ impl Geolocation {
             .send_to_embedder(EmbedderMsg::StopGeolocationWatch(id));
     }
 
-    /// Stop every ongoing watch. Called when the `Window` is torn down, so that the embedder does
-    /// not keep a location subscription alive for a pipeline that no longer exists.
-    pub(crate) fn stop_all_watches(&self) {
+    /// Stop every ongoing watch. Called when the owning global scope is torn down, so that the
+    /// embedder does not keep a location subscription alive for a pipeline that no longer exists.
+    fn stop_all_watches(&self) {
         self.deferred_until_visible.borrow_mut().clear();
         self.watch_ids.borrow_mut().clear();
 
@@ -809,6 +814,12 @@ impl GeolocationMethods<DomTypeHolder> for Geolocation {
 }
 
 impl OwnerWindow<crate::DomTypeHolder> for Geolocation {}
+
+impl ContextLifecycleObserver for Geolocation {
+    fn context_destroyed(&self) {
+        self.stop_all_watches();
+    }
+}
 
 /// Fires when `PositionOptions.timeout` elapses before a position has been acquired.
 #[derive(JSTraceable, MallocSizeOf)]

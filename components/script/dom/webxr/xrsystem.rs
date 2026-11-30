@@ -3,13 +3,14 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use std::cell::Cell;
+use std::rc::Rc;
 
 use dom_struct::dom_struct;
 use js::context::JSContext;
 use js::realm::CurrentRealm;
 use profile_traits::generic_callback::GenericCallback as ProfileGenericCallback;
 use script_bindings::cell::DomRefCell;
-use script_bindings::reflector::reflect_dom_object;
+use script_bindings::reflector::reflect_weak_referenceable_dom_object;
 use servo_base::generic_channel::GenericCallback;
 use servo_base::id::PipelineId;
 use servo_config::pref;
@@ -28,6 +29,7 @@ use crate::dom::bindings::reflector::DomGlobal;
 use crate::dom::bindings::root::{Dom, DomRoot, MutNullableDom};
 use crate::dom::eventtarget::EventTarget;
 use crate::dom::gamepad::Gamepad;
+use crate::dom::globalscope::lifecycle::ContextLifecycleObserver;
 use crate::dom::promise::{Promise, RootedPromise};
 use crate::dom::window::Window;
 use crate::dom::xrsession::XRSession;
@@ -60,11 +62,12 @@ impl XRSystem {
     }
 
     pub(crate) fn new(cx: &mut JSContext, window: &Window) -> DomRoot<XRSystem> {
-        let this = reflect_dom_object(
+        let this = reflect_weak_referenceable_dom_object(
             cx,
-            Box::new(XRSystem::new_inherited(window.pipeline_id())),
+            Rc::new(XRSystem::new_inherited(window.pipeline_id())),
             window,
         );
+        window.as_global_scope().add_lifecycle_observer(&*this);
 
         let task_source = window
             .task_manager()
@@ -324,5 +327,14 @@ impl XRSystem {
                     let _guard = ScriptThread::user_interacting_guard();
                     xr.upcast::<EventTarget>().fire_bubbling_event(cx, atom!("sessionavailable"));
             }));
+    }
+}
+
+impl ContextLifecycleObserver for XRSystem {
+    /// Remove any devicechange callbacks from the WebXR registry so it does not retain `XRSystem`.
+    fn context_destroyed(&self) {
+        if let Some(mut registry) = self.global().as_window().webxr_registry() {
+            registry.remove_device_change_callbacks(self.pipeline);
+        }
     }
 }

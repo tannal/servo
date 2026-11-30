@@ -536,10 +536,6 @@ impl Window {
         self.upcast::<GlobalScope>()
     }
 
-    pub(crate) fn cookie_store(&self) -> Option<DomRoot<CookieStore>> {
-        self.cookie_store.get()
-    }
-
     /// <https://www.w3.org/TR/largest-contentful-paint/#has-dispatched-scroll-event>
     pub(crate) fn mark_has_dispatched_scroll_event(&self) {
         self.has_dispatched_scroll_event.set(true);
@@ -567,7 +563,7 @@ impl Window {
     }
 
     fn clear_js_runtime_common(&self) {
-        self.stop_geolocation_watches();
+        self.as_global_scope().notify_lifecycle_context_destroyed();
         self.as_global_scope()
             .remove_web_messaging_and_dedicated_workers_infra();
         self.current_state.set(WindowState::Zombie);
@@ -583,14 +579,6 @@ impl Window {
             *self.js_runtime.borrow_for_script_deallocation() = None;
         }
         self.window_proxy.set(None);
-    }
-
-    /// Tell the embedder to stop producing position updates for this `Window`, so that a
-    /// location subscription does not outlive the pipeline that asked for it.
-    fn stop_geolocation_watches(&self) {
-        if let Some(geolocation) = self.maybe_geolocation() {
-            geolocation.stop_all_watches();
-        }
     }
 
     /// The `Geolocation` object of this `Window`'s `Navigator`.
@@ -613,13 +601,6 @@ impl Window {
         self.as_global_scope()
             .task_manager()
             .cancel_all_tasks_and_ignore_future_tasks();
-
-        // Remove any devicechange callbacks from the WebXR registry
-        // so we don't hold any references to XRSystem
-        #[cfg(feature = "webxr")]
-        if let Some(mut registry) = self.webxr_registry() {
-            registry.remove_device_change_callbacks(self.pipeline_id());
-        }
     }
 
     /// Get a sender to the time profiler thread.
