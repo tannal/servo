@@ -111,6 +111,7 @@ use webrender_api::ExternalScrollId;
 use webrender_api::units::{DeviceIntSize, DevicePixel, LayoutPixel, LayoutPoint};
 
 use crate::dom::StatelessWorkletThreadPool;
+use crate::dom::audio::audiocontext::AudioContext;
 use crate::dom::bindings::callback::RootedCallback;
 use crate::dom::bindings::codegen::Bindings::AnimationFrameProviderBinding::FrameRequestCallback;
 use crate::dom::bindings::codegen::Bindings::DocumentBinding::{
@@ -387,6 +388,9 @@ pub(crate) struct Window {
 
     error_reporter: CSSErrorReporter,
 
+    /// Live realtime contexts whose backend callbacks must be released on teardown.
+    audio_contexts: DOMTracker<AudioContext>,
+
     /// All the MediaQueryLists we need to update
     media_query_lists: DOMTracker<MediaQueryList>,
 
@@ -534,6 +538,15 @@ impl Window {
 
     pub(crate) fn as_global_scope(&self) -> &GlobalScope {
         self.upcast::<GlobalScope>()
+    }
+
+    pub(crate) fn track_audio_context(&self, context: &AudioContext) {
+        self.audio_contexts.track(context);
+    }
+
+    pub(crate) fn close_audio_contexts(&self) {
+        self.audio_contexts
+            .for_each(|context| context.close_on_window_teardown());
     }
 
     pub(crate) fn cookie_store(&self) -> Option<DomRoot<CookieStore>> {
@@ -4257,6 +4270,7 @@ impl Window {
             #[cfg(feature = "devtools")]
             devtools_markers: Default::default(),
             error_reporter,
+            audio_contexts: DOMTracker::new(),
             media_query_lists: DOMTracker::new(),
             #[cfg(feature = "bluetooth")]
             test_runner: Default::default(),

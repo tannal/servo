@@ -2,6 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+use std::rc::Rc;
+
 use dom_struct::dom_struct;
 use js::context::JSContext;
 use js::realm::CurrentRealm;
@@ -16,7 +18,7 @@ use script_bindings::codegen::GenericBindings::MediaStreamAudioSourceNodeBinding
 use script_bindings::codegen::GenericBindings::MediaStreamTrackAudioSourceNodeBinding::{
     MediaStreamTrackAudioSourceNodeMethods, MediaStreamTrackAudioSourceOptions,
 };
-use script_bindings::reflector::reflect_dom_object_with_proto;
+use script_bindings::reflector::reflect_weak_referenceable_dom_object_with_proto;
 use script_bindings::trace::RootedTraceableBox;
 use servo_base::id::PipelineId;
 use servo_media::audio::context::{LatencyCategory, ProcessingState, RealTimeAudioContextOptions};
@@ -101,9 +103,21 @@ impl AudioContext {
     ) -> Fallible<DomRoot<AudioContext>> {
         let pipeline_id = window.pipeline_id();
         let context = AudioContext::new_inherited(options, pipeline_id)?;
-        let context = reflect_dom_object_with_proto(cx, Box::new(context), window, proto);
+        let context =
+            reflect_weak_referenceable_dom_object_with_proto(cx, Rc::new(context), window, proto);
+        window.track_audio_context(&context);
         context.resume();
         Ok(context)
+    }
+
+    /// Release the audio graph and its callbacks without queuing work in a discarded window.
+    pub(crate) fn close_on_window_teardown(&self) {
+        let backend = self.context.audio_context_impl();
+        let backend = backend.lock().unwrap();
+        if backend.state() != ProcessingState::Closed {
+            let _ = backend.close();
+        }
+        self.context.set_state_attribute(AudioContextState::Closed);
     }
 
     fn resume(&self) {
