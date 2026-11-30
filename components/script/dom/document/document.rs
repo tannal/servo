@@ -138,7 +138,6 @@ use crate::dom::bindings::root::{
 };
 use crate::dom::bindings::str::{DOMString, USVString};
 use crate::dom::bindings::trace::{HashMapTracedValues, NoTrace};
-use crate::dom::bindings::weakref::DOMTracker;
 use crate::dom::bindings::xmlname::matches_name_production;
 use crate::dom::cdatasection::CDATASection;
 use crate::dom::comment::Comment;
@@ -153,7 +152,6 @@ use crate::dom::document::animation_manager::AnimationManager;
 use crate::dom::document::focus::{DocumentFocusHandler, FocusableArea};
 use crate::dom::document::iframe_collection::IFrameCollection;
 use crate::dom::document::tree_ordered_index_map::TreeOrderedIndexMap;
-use crate::dom::document::websocket::WebSocket;
 use crate::dom::document_embedder_controls::DocumentEmbedderControls;
 use crate::dom::document_event_handler::DocumentEventHandler;
 use crate::dom::document_overlay_handler::DocumentOverlayHandler;
@@ -741,9 +739,6 @@ pub(crate) struct Document {
     /// Whether an explicit `<link rel="icon">` was ever found in this [`Document`].
     ever_had_favicon_link: Cell<bool>,
 
-    /// All websockets created that are associated with this document.
-    websockets: DOMTracker<WebSocket>,
-
     /// <https://html.spec.whatwg.org/multipage/#playing-the-media-resource>
     /// Active media elements that are kept alive while playing or eligible for autoplay.
     active_media_elements: DomRefCell<FxHashSet<Dom<HTMLMediaElement>>>,
@@ -867,7 +862,7 @@ impl Document {
 
         // Step 1. Let window be document's relevant global object.
         // Step 2. For each WebSocket object webSocket whose relevant global object is window, make disappear webSocket.
-        if self.close_outstanding_websockets() {
+        if self.window.as_global_scope().notify_unloading_document() {
             // If this affected any WebSocket objects, then make document unsalvageable given document and "websocket".
             self.salvageable.set(false);
         }
@@ -894,20 +889,6 @@ impl Document {
 
         // If any element has requested to open a control, we should hide all of them
         self.embedder_controls().hide_all_embedder_controls();
-    }
-
-    pub(crate) fn track_websocket(&self, websocket: &WebSocket) {
-        self.websockets.track(websocket);
-    }
-
-    fn close_outstanding_websockets(&self) -> bool {
-        let mut closed_any_websocket = false;
-        self.websockets.for_each(|websocket: DomRoot<WebSocket>| {
-            if websocket.make_disappear() {
-                closed_any_websocket = true;
-            }
-        });
-        closed_any_websocket
     }
 
     pub(crate) fn register_active_media_element(&self, element: &HTMLMediaElement) {
@@ -4498,7 +4479,6 @@ impl Document {
             creation_sandboxing_flag_set: Cell::new(creation_sandboxing_flag_set),
             favicon: RefCell::new(None),
             ever_had_favicon_link: Cell::new(false),
-            websockets: DOMTracker::new(),
             active_media_elements: Default::default(),
             details_name_groups: Default::default(),
             protocol_handler_automation_mode: Default::default(),

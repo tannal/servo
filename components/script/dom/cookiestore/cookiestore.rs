@@ -4,6 +4,7 @@
 
 use std::cell::Cell;
 use std::collections::VecDeque;
+use std::rc::Rc;
 
 use cookie::{Cookie, SameSite};
 use dom_struct::dom_struct;
@@ -17,7 +18,7 @@ use net_traits::{
 };
 use script_bindings::cell::DomRefCell;
 use script_bindings::codegen::GenericBindings::CookieStoreBinding::CookieSameSite;
-use script_bindings::reflector::reflect_dom_object;
+use script_bindings::reflector::reflect_weak_referenceable_dom_object;
 use servo_base::generic_channel::{GenericCallback, GenericSend, GenericSender};
 use servo_base::id::CookieStoreId;
 use servo_url::ServoUrl;
@@ -39,6 +40,7 @@ use crate::dom::document::get_registrable_domain_suffix_of_or_is_equal_to;
 use crate::dom::event::Event;
 use crate::dom::eventtarget::EventTarget;
 use crate::dom::globalscope::GlobalScope;
+use crate::dom::globalscope::lifecycle::ContextLifecycleObserver;
 use crate::dom::promise::Promise;
 use crate::dom::window::Window;
 use crate::dom::{RootedPromise, TracedPromise};
@@ -159,22 +161,16 @@ impl CookieStore {
     }
 
     pub(crate) fn new(cx: &mut JSContext, global: &GlobalScope) -> DomRoot<CookieStore> {
-        let store = reflect_dom_object(
+        let store = reflect_weak_referenceable_dom_object(
             cx,
-            Box::new(CookieStore::new_inherited(
+            Rc::new(CookieStore::new_inherited(
                 global.resource_threads().core_thread.clone(),
             )),
             global,
         );
+        global.add_lifecycle_observer(&*store);
         store.setup_route();
         store
-    }
-
-    /// Called when the global scope is being torn down to clean up the cookie store listener
-    /// and break the circular reference held by the resource thread.
-    pub(crate) fn clean_up(&self) {
-        self.droppable.unregister();
-        self.in_flight.borrow_mut().clear();
     }
 
     fn setup_route(&self) {
@@ -205,6 +201,15 @@ impl CookieStore {
         if res.is_err() {
             error!("Failed to send cookiestore message to resource threads");
         }
+    }
+}
+
+impl ContextLifecycleObserver for CookieStore {
+    /// Clean up the cookie store listener and break the circular reference held by the
+    /// resource thread when the owning global scope is torn down.
+    fn context_destroyed(&self) {
+        self.droppable.unregister();
+        self.in_flight.borrow_mut().clear();
     }
 }
 

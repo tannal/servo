@@ -116,6 +116,7 @@ use crate::dom::eventtarget::EventTarget;
 use crate::dom::file::File;
 use crate::dom::globalscope::auto_close_worker::AutoCloseWorker;
 use crate::dom::globalscope::broadcastchannel::BroadcastChannel;
+use crate::dom::globalscope::lifecycle::{ContextLifecycleObserver, LifecycleNotifier};
 use crate::dom::globalscope::listeners::{
     BlobInfo, BlobResult, BlobTracker, BroadcastChannelState, BroadcastListener, FileListener,
     FileListenerCallback, FileListenerState, FileListenerTarget, ManagedMessagePort,
@@ -254,6 +255,9 @@ pub(crate) struct GlobalScope {
     /// Vector storing references of all eventsources.
     event_source_tracker: DOMTracker<EventSource>,
 
+    /// Weakly tracks DOM objects that need cleanup when this global scope is torn down.
+    lifecycle_notifier: LifecycleNotifier,
+
     /// Dependent AbortSignals that must be kept alive per
     /// <https://dom.spec.whatwg.org/#abort-signal-garbage-collection?
     abort_signal_dependents: DomRefCell<FxHashSet<Dom<AbortSignal>>>,
@@ -344,15 +348,12 @@ pub(crate) struct GlobalScope {
 }
 
 impl GlobalScope {
-    /// Terminate any ongoing fetches, close event source, and clear loaded script modules.
+    /// Terminate any ongoing fetches, close event source, notify lifecycle observers,
+    /// and clear loaded script modules.
     pub(crate) fn tear_down(&self) {
         self.fetch_group_mut().terminate(self);
         self.close_event_sources();
-        if let Some(window) = self.downcast::<Window>() &&
-            let Some(cookie_store) = window.cookie_store()
-        {
-            cookie_store.clean_up();
-        }
+        self.lifecycle_notifier.notify_context_destroyed();
         self.with_module_map(|module_map| std::mem::take(&mut *module_map.borrow_mut()));
 
         // Dedicated and shared workers have their own font context (service workers share one),
@@ -363,6 +364,14 @@ impl GlobalScope {
             self.font_context()
                 .remove_all_webrender_resources(webview_id.into());
         }
+    }
+
+    pub(crate) fn add_lifecycle_observer<T: ContextLifecycleObserver>(&self, observer: &T) {
+        self.lifecycle_notifier.add_observer(observer);
+    }
+
+    pub(crate) fn notify_unloading_document(&self) -> bool {
+        self.lifecycle_notifier.notify_unloading_document()
     }
 
     /// <https://storage.spec.whatwg.org/#obtain-a-storage-key-for-non-storage-purposes>
@@ -449,6 +458,7 @@ impl GlobalScope {
             permission_state_invocation_results: Default::default(),
             list_auto_close_worker: Default::default(),
             event_source_tracker: DOMTracker::new(),
+            lifecycle_notifier: Default::default(),
             abort_signal_dependents: Default::default(),
             uncaught_rejections: Default::default(),
             consumed_rejections: Default::default(),
