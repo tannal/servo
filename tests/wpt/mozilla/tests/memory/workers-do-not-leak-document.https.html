@@ -25,5 +25,33 @@
             assert_true(await createAndDestroyIframeWithHTML(test, "executing"));
           }, `'${name}' does not leak the document`);
       }
+
+      promise_test(async t => {
+        const frame = document.createElement("iframe");
+        document.body.append(frame);
+        const url = URL.createObjectURL(new Blob([`
+          let connections = 0;
+          onconnect = ({ports: [port]}) => {
+            port.onmessage = () => port.postMessage("pong");
+            port.postMessage(++connections);
+          };
+        `], {type: "text/javascript"}));
+        t.add_cleanup(() => URL.revokeObjectURL(url));
+        const next = port => new Promise(resolve => port.onmessage = e => resolve(e.data));
+        // Keep the creator wrapper in its own realm, not in the parent test.
+        frame.contentWindow.eval(`window.creator = new SharedWorker(${JSON.stringify(url)})`);
+        assert_equals(await next(frame.contentWindow.creator.port), 1);
+        const other = new SharedWorker(url);
+        assert_equals(await next(other.port), 2);
+        const weak = new WeakRef(frame.contentDocument);
+        frame.remove();
+        await TestUtils.gc();
+        await TestUtils.gc();
+        assert_equals(weak.deref(), undefined);
+        const reply = next(other.port);
+        other.port.postMessage("ping");
+        assert_equals(await reply, "pong");
+        other.port.close();
+      }, "Removing the creator document leaves the shared worker available to another owner");
     </script>
 </body>

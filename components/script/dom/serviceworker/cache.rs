@@ -59,14 +59,18 @@ impl Cache {
         cx: &mut JSContext,
         promise: &RootedPromise,
     ) -> Option<GenericCallback<CacheOperationResponse>> {
-        let task_source = promise
-            .global()
+        let global = promise.global();
+        let task_source = global
             .task_manager()
             .dom_manipulation_task_source()
             .to_sendable();
-        let mut trusted = Some(TrustedPromise::new(promise));
+        let trusted = global.revocable_callback_root(TrustedPromise::new(promise));
         let callback = GenericCallback::new(move |message| {
-            let Some(promise) = trusted.take() else {
+            let Some(promise) = trusted
+                .lock()
+                .expect("Cache promise lock poisoned")
+                .take()
+            else {
                 return;
             };
             // Step 5.4: Queue a task,
