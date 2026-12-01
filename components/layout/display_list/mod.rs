@@ -2518,13 +2518,17 @@ impl<'a> BuilderForBoxFragment<'a> {
     }
 }
 
+fn clamp_color_component(c: f32) -> f32 {
+    if c.is_nan() { 0.0 } else { c.clamp(0.0, 1.0) }
+}
+
 fn rgba(color: AbsoluteColor) -> wr::ColorF {
     let rgba = color.to_color_space(ColorSpace::Srgb);
     wr::ColorF::new(
-        rgba.components.0.clamp(0.0, 1.0),
-        rgba.components.1.clamp(0.0, 1.0),
-        rgba.components.2.clamp(0.0, 1.0),
-        rgba.alpha.clamp(0.0, 1.0),
+        clamp_color_component(rgba.components.0),
+        clamp_color_component(rgba.components.1),
+        clamp_color_component(rgba.components.2),
+        clamp_color_component(rgba.alpha),
     )
 }
 
