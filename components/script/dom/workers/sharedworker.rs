@@ -142,10 +142,11 @@ impl SharedWorkerMethods<crate::DomTypeHolder> for SharedWorker {
             .task_manager()
             .dom_manipulation_task_source()
             .to_sendable();
-        let callback_address = Trusted::new(&*worker);
+        let callback_address = outside_settings.revocable_callback_root(Trusted::new(&*worker));
         let reply = match GenericCallback::new(move |message| {
             let address = callback_address.clone();
             task_source.queue(task!(sharedworker_manager_reply: move |cx| {
+                let Some(address) = address.lock().unwrap().clone() else { return; };
                 let worker = address.root();
                 let global = worker.global();
                 match message {
