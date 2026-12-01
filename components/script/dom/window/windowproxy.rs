@@ -1026,7 +1026,8 @@ impl WindowProxy {
             ))
         } else if let Some(parent_proxy) = self.parent() {
             // Step 4. Assert: parentDoc is fully active.
-            assert!(parent_proxy.currently_active().is_some());
+            // TODO(47417): Once "creating a new browsing context" properly exists,
+            // assert that `parent_proxy.currently_active()` is `Some`.
             parent_proxy.document_origin_and_internal_ancestor_origin_objects_list()
         } else {
             None
