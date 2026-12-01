@@ -145,7 +145,7 @@ impl TransmitBodyConnectHandler {
                 let request = message.unwrap();
                 match request {
                     BodyChunkRequest::Connect(sender) => {
-                        body_handler.start_reading(sender);
+                        body_handler.bytes_sender = Some(sender);
                     },
                     BodyChunkRequest::Extract(receiver) => {
                         body_handler.re_extract(receiver);
@@ -195,9 +195,9 @@ impl TransmitBodyConnectHandler {
 
         // If we're using an actual ReadableStream, acquire a reader for it.
         if let SendableBody::Stream {
-            source: BodySource::Null,
             stream,
             task_source,
+            ..
         } = &self.body
         {
             let stream = stream.clone();
