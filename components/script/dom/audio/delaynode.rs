@@ -69,6 +69,13 @@ impl DelayNodeMethods<crate::DomTypeHolder> for DelayNode {
 
         let delay_time = *options.delayTime;
         let max_delay_time = *options.maxDelayTime;
+        // <https://webaudio.github.io/web-audio-api/#dom-delayoptions-maxdelaytime>
+        // The maximum delay time for the node. It MUST be less than three minutes and greater than zero.
+        if max_delay_time <= 0. || max_delay_time >= 180. {
+            return Err(Error::NotSupported(Some(String::from(
+                "maxDelayTime is not within 0 - 3 minutes",
+            ))));
+        }
         let audio_node_init = AudioNodeInit::DelayNode(options.convert());
         let node_id =
             AudioNode::generate_audio_node_id(cx, &node_options, audio_node_init, context);
