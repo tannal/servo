@@ -19,7 +19,7 @@ use net_traits::request::{CredentialsMode, Referrer};
 use script_bindings::reflector::reflect_dom_object_with_proto;
 #[cfg(feature = "devtools")]
 use servo_base::generic_channel;
-use servo_base::id::WorkerId;
+use servo_base::id::{PipelineId, WorkerId};
 use servo_constellation_traits::{MessagePortImpl, WorkerScriptLoadOrigin};
 use servo_url::{Host, ImmutableOrigin, ServoUrl};
 use uuid::Uuid;
@@ -154,8 +154,9 @@ struct SharedWorkerRegistration {
     extended_lifetime: bool,
     worker_is_secure_context: bool,
     closing: Arc<AtomicBool>,
+    owners: Vec<PipelineId>,
     sender: Sender<SharedWorkerScriptMsg>,
-    _control_sender: Sender<SharedWorkerControlMsg>,
+    control_sender: Sender<SharedWorkerControlMsg>,
 }
 
 // A user agent has an associated shared worker manager which is the result of starting a new parallel queue.
@@ -331,6 +332,28 @@ impl SharedWorker {
         }
     }
 
+    // Membership belongs to the document, not the GC lifetime of a SharedWorker wrapper.
+    pub(crate) fn remove_document_owner(owner: PipelineId) {
+        let (workers, ready) = &*SHARED_WORKERS;
+        workers.lock().unwrap().retain_mut(|entry| {
+            let SharedWorkerRegistryState::Created(worker) = &mut entry.state else {
+                return true;
+            };
+            if !worker.owners.contains(&owner) {
+                return true;
+            }
+            worker.owners.retain(|id| *id != owner);
+            if !worker.owners.is_empty() {
+                return true;
+            }
+            worker.closing.store(true, Ordering::SeqCst);
+            let _ = worker.control_sender.send(SharedWorkerControlMsg::Exit);
+            let _ = worker.sender.send(SharedWorkerScriptMsg::WakeUp);
+            false
+        });
+        ready.notify_all();
+    }
+
     fn new_inherited(
         port: &MessagePort,
         control_sender: Sender<SharedWorkerControlMsg>,
@@ -408,7 +431,7 @@ impl SharedWorker {
                 continue;
             }
             let _ = registration
-                ._control_sender
+                .control_sender
                 .send(SharedWorkerControlMsg::SetNetworkOnlineState(online));
         }
     }
@@ -541,11 +564,30 @@ impl SharedWorkerMethods<crate::DomTypeHolder> for SharedWorker {
                 // Step 11.5.6. Entangle outsidePort and insidePort.
                 let inside_port_impl =
                     SharedWorker::create_entangled_inside_port(cx, global, &outside_port)?;
+
                 // Step 11.5.7. Queue a global task on the DOM manipulation task source given workerGlobalScope to fire an event named connect at workerGlobalScope, using MessageEvent, with the data attribute initialized to the empty string, the ports attribute initialized to a new frozen array containing only insidePort, and the source attribute initialized to insidePort.
-                if send_connect_to_created_worker(&registration, inside_port_impl) {
+                let (workers, _) = &*SHARED_WORKERS;
+                let mut workers = workers.lock().unwrap();
+                let live = workers.iter_mut().find_map(|entry| match &mut entry.state {
+                    SharedWorkerRegistryState::Created(live) if live.id == registration.id => {
+                        Some(live)
+                    },
+                    _ => None,
+                });
+                let connected = live.is_some_and(|live| {
+                    if send_connect_to_created_worker(live, inside_port_impl) {
+                        return false;
+                    }
+                    if !live.owners.contains(&global.pipeline_id()) {
+                        live.owners.push(global.pipeline_id());
+                    }
+                    true
+                });
+                drop(workers);
+                if !connected {
                     SharedWorker::queue_simple_error(global, worker_addr);
                 }
-                // TODO Step 11.5.8. Append the relevant owner to add given outsideSettings to workerGlobalScope's owner set.
+                // Step 11.5.8. Append the relevant owner to add given outsideSettings to workerGlobalScope's owner set.
                 return Ok(worker);
             },
             SharedWorkerClaimResult::Failed => {
@@ -625,6 +667,7 @@ impl SharedWorkerMethods<crate::DomTypeHolder> for SharedWorker {
 
         let (setup_sender, setup_receiver) = unbounded();
         let (registered_sender, registered_receiver) = unbounded();
+        let shared_worker_addr = global.revocable_callback_root(worker_addr.clone());
 
         // Step 11.6. Otherwise, in parallel, run a worker given worker, urlRecord, outsideSettings, outsidePort, and options.
         let _join_handle = match SharedWorkerGlobalScope::run_shared_worker_scope(
@@ -634,7 +677,7 @@ impl SharedWorkerMethods<crate::DomTypeHolder> for SharedWorker {
             worker_name,
             worker_type,
             worker_url,
-            worker_addr.clone(),
+            shared_worker_addr,
             parent_event_loop_sender,
             #[cfg(feature = "devtools")]
             devtools_receiver,
@@ -681,8 +724,9 @@ impl SharedWorkerMethods<crate::DomTypeHolder> for SharedWorker {
             extended_lifetime,
             worker_is_secure_context,
             closing,
+            owners: vec![global.pipeline_id()],
             sender,
-            _control_sender: control_sender,
+            control_sender,
         };
 
         if !transition_creating_to_created(&shared_worker_key, registration.clone()) {

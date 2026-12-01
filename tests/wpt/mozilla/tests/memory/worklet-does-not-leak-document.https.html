@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<title>Document objects for added and removed iframes that use Worklet are collected</title>
+<script src="/resources/testharness.js"></script>
+<script src="/resources/testharnessreport.js"></script>
+<script src="resources/leak-helpers.js"></script>
+<body>
+    <script>
+      promise_test(async () => {
+        const html = `<script>
+          CSS.paintWorklet.addModule("/common/slow.py?delay=60000");
+          parent.postMessage("module-started", "*");
+        <\/script>`;
+        assert_true(await createAndDestroyIframeWithHTML(html, "module-started"));
+      }, "paintWorklet.addModule() does not leak the document during a slow fetch");
+    </script>
+</body>

@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>Discarding an iframe freezes its audio context clock</title>
+<script src="/resources/testharness.js"></script>
+<script src="/resources/testharnessreport.js"></script>
+<body>
+<script>
+promise_test(async () => {
+  const frame = document.createElement("iframe");
+  document.body.append(frame);
+  const context = new frame.contentWindow.AudioContext();
+  const before = context.currentTime;
+  frame.remove();
+  await new Promise(resolve => step_timeout(resolve, 100));
+  const after = context.currentTime;
+  assert_greater_than_equal(after, before);
+  await new Promise(resolve => step_timeout(resolve, 100));
+  assert_equals(context.currentTime, after);
+}, "A retained AudioContext has a frozen, readable clock after discard");
+</script>

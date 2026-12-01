@@ -4,6 +4,7 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
+use std::sync::{Arc, Mutex, Weak};
 
 use js::jsapi::JSTracer;
 use malloc_size_of::{MallocSizeOf, MallocSizeOfOps};
@@ -47,16 +48,45 @@ impl<T: ContextLifecycleObserver> ErasedLifecycleObserver for WeakRef<T> {
     }
 }
 
+// The callback owns its root. The global only keeps the ability to revoke it;
+// a normally completed operation need not survive until the next GC.
+trait RevokeCallbackRoot {
+    fn revoke(&self);
+}
+
+impl<T> RevokeCallbackRoot for Mutex<Option<T>> {
+    fn revoke(&self) {
+        self.lock().unwrap().take();
+    }
+}
+
 /// Tracks weak references to [`ContextLifecycleObserver`]s owned by a
 /// [`GlobalScope`] and notifies them on document unload and context teardown.
 #[derive(Default)]
 #[cfg_attr(crown, crown::unrooted_must_root_lint::allow_unrooted_interior)]
 pub(super) struct LifecycleNotifier {
     observers: DomRefCell<Vec<Rc<dyn ErasedLifecycleObserver>>>,
+    callback_roots: DomRefCell<Vec<Weak<dyn RevokeCallbackRoot>>>,
     context_destroyed: Cell<bool>,
 }
 
 impl LifecycleNotifier {
+    pub(super) fn revocable_callback_root<T: Send + 'static>(
+        &self,
+        value: T,
+    ) -> Arc<Mutex<Option<T>>> {
+        let root = Arc::new(Mutex::new((!self.context_destroyed.get()).then_some(value)));
+        if !self.context_destroyed.get() {
+            let erased: Arc<dyn RevokeCallbackRoot> = root.clone();
+            let mut roots = self.callback_roots.borrow_mut();
+            if roots.len() == roots.capacity() {
+                roots.retain(|root| root.strong_count() != 0);
+            }
+            roots.push(Arc::downgrade(&erased));
+        }
+        root
+    }
+
     pub(super) fn add_observer<T: ContextLifecycleObserver>(&self, observer: &T) {
         if self.context_destroyed.get() {
             observer.context_destroyed();
@@ -80,6 +110,11 @@ impl LifecycleNotifier {
 
     pub(super) fn notify_context_destroyed(&self) {
         self.context_destroyed.set(true);
+        for root in std::mem::take(&mut *self.callback_roots.borrow_mut()) {
+            if let Some(root) = root.upgrade() {
+                root.revoke();
+            }
+        }
         let observers = std::mem::take(&mut *self.observers.borrow_mut());
         for observer in observers {
             observer.notify_context_destroyed();
@@ -90,6 +125,7 @@ impl LifecycleNotifier {
 impl MallocSizeOf for LifecycleNotifier {
     fn size_of(&self, ops: &mut MallocSizeOfOps) -> usize {
         self.observers.borrow().capacity() * std::mem::size_of::<Rc<dyn ErasedLifecycleObserver>>()
+            + self.callback_roots.borrow().capacity() * size_of::<Weak<dyn RevokeCallbackRoot>>()
             + self.context_destroyed.size_of(ops)
     }
 }
