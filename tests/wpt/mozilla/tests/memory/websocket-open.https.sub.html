@@ -7,7 +7,7 @@
 <body>
 <script>
 promise_test(async () => {
-  assert_true(await createAndDestroyIframeWithHTML("<script>new WebSocket(\"wss://{{host}}:{{ports[wss][0]}}/echo\");<\/script>"));
+  assert_true(await createAndDestroyIframeWithHTML("<script>new WebSocket(\"wss://{{host}}:{{ports[wss][0]}}/echo\").onopen = () => parent.postMessage('open', '*');<\/script>", "open"));
 }, "An open WebSocket does not leak the Document");
 </script>
 </body>

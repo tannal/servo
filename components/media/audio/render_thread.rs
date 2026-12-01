@@ -40,7 +40,7 @@ pub enum AudioRenderThreadMsg {
     MessageNode(NodeId, AudioNodeMessage),
     Resume(Sender<StateChangeResult>),
     Suspend(Sender<StateChangeResult>),
-    Close(Sender<StateChangeResult>),
+    Close(Sender<(StateChangeResult, f64)>),
     SinkNeedData,
     GetCurrentTime(Sender<f64>),
 
@@ -303,7 +303,7 @@ impl AudioRenderThread {
                     let _ = tx.send(context.suspend());
                 },
                 AudioRenderThreadMsg::Close(tx) => {
-                    let _ = tx.send(context.suspend());
+                    let _ = tx.send((context.suspend(), context.current_time));
                     break_loop = true;
                 },
                 AudioRenderThreadMsg::GetCurrentTime(response) => {

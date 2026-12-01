@@ -123,6 +123,7 @@ pub struct AudioContext {
     sender: Sender<AudioRenderThreadMsg>,
     /// State of the audio context on the control thread.
     state: Cell<ProcessingState>,
+    last_render_time: Cell<f64>,
     /// Number of samples that will be played in one second.
     sample_rate: f32,
     /// The identifier of an AudioDestinationNode with a single input
@@ -189,6 +190,7 @@ impl AudioContext {
             backend_chan,
             sender,
             state: Cell::new(ProcessingState::Suspended),
+            last_render_time: Cell::new(0.),
             sample_rate,
             dest_node,
             listener,
@@ -210,8 +212,16 @@ impl AudioContext {
 
     pub fn current_time(&self) -> f64 {
         let (tx, rx) = mpsc::channel();
-        let _ = self.sender.send(AudioRenderThreadMsg::GetCurrentTime(tx));
-        rx.recv().unwrap()
+        if self.state() != ProcessingState::Closed
+            && self
+                .sender
+                .send(AudioRenderThreadMsg::GetCurrentTime(tx))
+                .is_ok()
+            && let Ok(time) = rx.recv()
+        {
+            self.last_render_time.set(time);
+        }
+        self.last_render_time.get()
     }
 
     pub fn create_node(&self, node_type: AudioNodeInit, ch: ChannelInfo) -> Option<NodeId> {
@@ -229,7 +239,16 @@ impl AudioContext {
     make_state_change!(suspend, Suspended, Suspend);
 
     // Stop audio processing and close render thread.
-    make_state_change!(close, Closed, Close);
+    pub fn close(&self) -> StateChangeResult {
+        if self.state.replace(ProcessingState::Closed) == ProcessingState::Closed {
+            return Some(());
+        }
+        let (tx, rx) = mpsc::channel();
+        self.sender.send(AudioRenderThreadMsg::Close(tx)).ok()?;
+        let (result, time) = rx.recv().ok()?;
+        self.last_render_time.set(time);
+        result
+    }
 
     pub fn message_node(&self, id: NodeId, msg: AudioNodeMessage) {
         let _ = self.sender.send(AudioRenderThreadMsg::MessageNode(id, msg));

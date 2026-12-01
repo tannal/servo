@@ -10,8 +10,8 @@ use std::ffi::CStr;
 use std::mem;
 use std::ops::{Deref, Index};
 use std::rc::Rc;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -159,6 +159,7 @@ use crate::runtime::job_queue::MicrotaskRunnable;
 use crate::runtime::script_runtime::ThreadSafeJSContext;
 use crate::scripting::fetching_options::ScriptFetchOptions;
 use crate::scripting::import_map::ImportMap;
+use crate::scripting::module_loading::LoadState;
 use crate::scripting::script_execution::{
     ScriptOptions, fill_compile_options, maybe_associate_with_script,
 };
@@ -257,6 +258,8 @@ pub(crate) struct GlobalScope {
 
     /// Weakly tracks DOM objects that need cleanup when this global scope is torn down.
     lifecycle_notifier: LifecycleNotifier,
+    next_module_load_id: Cell<u32>,
+    pending_module_loads: DomRefCell<FxHashMap<u32, Box<LoadState>>>,
 
     /// Dependent AbortSignals that must be kept alive per
     /// <https://dom.spec.whatwg.org/#abort-signal-garbage-collection?
@@ -354,6 +357,10 @@ impl GlobalScope {
         self.fetch_group_mut().terminate(self);
         self.close_event_sources();
         self.lifecycle_notifier.notify_context_destroyed();
+        self.pending_module_loads.borrow_mut().clear();
+        if self.is::<Window>() {
+            crate::dom::sharedworker::SharedWorker::remove_document_owner(self.pipeline_id());
+        }
         self.with_module_map(|module_map| std::mem::take(&mut *module_map.borrow_mut()));
 
         // Dedicated and shared workers have their own font context (service workers share one),
@@ -364,6 +371,34 @@ impl GlobalScope {
             self.font_context()
                 .remove_all_webrender_resources(webview_id.into());
         }
+    }
+
+    pub(crate) fn revocable_callback_root<T: Send + 'static>(
+        &self,
+        value: T,
+    ) -> Arc<Mutex<Option<T>>> {
+        self.lifecycle_notifier.revocable_callback_root(value)
+    }
+
+    pub(crate) fn insert_pending_module_load(&self, state: Box<LoadState>) -> u32 {
+        let id = self.next_module_load_id.get();
+        self.next_module_load_id
+            .set(id.checked_add(1).expect("module load ID exhausted"));
+        self.pending_module_loads.borrow_mut().insert(id, state);
+        id
+    }
+
+    pub(crate) fn remove_pending_module_load(&self, id: u32) -> Option<Box<LoadState>> {
+        self.pending_module_loads.borrow_mut().remove(&id)
+    }
+
+    pub(crate) fn with_pending_module_load<R>(
+        &self,
+        id: u32,
+        f: impl FnOnce(Option<&LoadState>) -> R,
+    ) -> R {
+        let loads = self.pending_module_loads.borrow();
+        f(loads.get(&id).map(|boxed| &**boxed))
     }
 
     pub(crate) fn add_lifecycle_observer<T: ContextLifecycleObserver>(&self, observer: &T) {
@@ -459,6 +494,8 @@ impl GlobalScope {
             list_auto_close_worker: Default::default(),
             event_source_tracker: DOMTracker::new(),
             lifecycle_notifier: Default::default(),
+            next_module_load_id: Default::default(),
+            pending_module_loads: Default::default(),
             abort_signal_dependents: Default::default(),
             uncaught_rejections: Default::default(),
             consumed_rejections: Default::default(),
@@ -2343,6 +2380,17 @@ impl GlobalScope {
         match self.downcast::<WorkerGlobalScope>() {
             Some(worker_global) => Some(worker_global.timer_scheduler().schedule_timer(request)),
             _ => with_script_thread(|script_thread| Some(script_thread.schedule_timer(request))),
+        }
+    }
+
+    pub(crate) fn cancel_timer(&self, timer_id: TimerId) {
+        match self.downcast::<WorkerGlobalScope>() {
+            Some(worker_global) => worker_global.timer_scheduler().cancel_timer(timer_id),
+            _ => {
+                with_script_thread(|script_thread| {
+                    script_thread.cancel_timer(timer_id);
+                });
+            },
         }
     }
 

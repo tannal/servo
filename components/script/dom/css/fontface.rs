@@ -670,7 +670,7 @@ impl FontFaceMethods<crate::DomTypeHolder> for FontFace {
         }
 
         let global = self.global();
-        let trusted = Trusted::new(self);
+        let trusted = global.revocable_callback_root(Trusted::new(self));
         let task_source = global
             .task_manager()
             .font_loading_task_source()
@@ -678,7 +678,9 @@ impl FontFaceMethods<crate::DomTypeHolder> for FontFace {
 
         let finished_callback = Box::new(
             move |family_name: LowercaseFontFamilyName, load_result: Option<_>| {
-                let trusted = trusted.clone();
+                let Some(trusted) = trusted.lock().unwrap().take() else {
+                    return;
+                };
 
                 // Step 5. When the load operation completes, successfully or not, queue a task to
                 // run the following steps synchronously:
