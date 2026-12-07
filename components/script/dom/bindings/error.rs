@@ -28,6 +28,7 @@ use libc::c_uint;
 #[cfg(feature = "js_backtrace")]
 use script_bindings::cell::DomRefCell;
 pub(crate) use script_bindings::error::*;
+use script_bindings::inheritance::Castable;
 use script_bindings::js::{JS_GetProperty, JS_IsExceptionPending, JS_SetPendingException};
 use script_bindings::root::DomRoot;
 use script_bindings::str::DOMString;
@@ -38,7 +39,7 @@ use crate::dom::bindings::conversions::{
 use crate::dom::bindings::str::USVString;
 use crate::dom::domexception::{DOMErrorName, DOMException};
 use crate::dom::globalscope::GlobalScope;
-use crate::dom::types::QuotaExceededError;
+use crate::dom::types::{QuotaExceededError, WorkerGlobalScope};
 
 #[cfg(feature = "js_backtrace")]
 thread_local! {
@@ -88,7 +89,14 @@ pub(crate) fn throw_dom_exception(cx: &mut JSContext, global: &GlobalScope, resu
         },
 
         Err(JsEngineError::JSFailed) => {
-            assert!(JS_IsExceptionPending(cx));
+            // Uncatchable exceptions (such as terminating a closing worker) fail JS execution
+            // without setting a pending exception on `cx`.
+            assert!(
+                JS_IsExceptionPending(cx) ||
+                    global
+                        .downcast::<WorkerGlobalScope>()
+                        .is_some_and(WorkerGlobalScope::is_closing)
+            );
         },
     }
 }
