@@ -760,6 +760,44 @@ impl Font {
         result
     }
 
+    /// Return the font's `unitsPerEm` from the OpenType `head` table.
+    pub fn units_per_em(&self) -> u16 {
+        self.skrifa_font.units_per_em()
+    }
+
+    /// Copy raw bytes of an OpenType table identified by a big-endian 4-byte tag
+    /// (for example `u32::from_be_bytes(*b"MATH")`), if present in this font.
+    pub fn read_table_bytes(&self, tag: u32) -> Option<Vec<u8>> {
+        self.table_for_tag(Tag::from_u32(tag))
+            .map(|table| table.buffer().to_vec())
+    }
+
+    /// Map a Unicode scalar value to a glyph ID via the font's `cmap` table.
+    pub fn map_char_to_glyph(&self, ch: char) -> Option<u32> {
+        self.skrifa_font
+            .charmap()
+            .map_unicode(ch)
+            .map(|gid| gid.to_u32())
+    }
+
+    /// Return `(advance, ascent, descent, x_bearing, width)` in scaled `Au` for a glyph ID.
+    pub fn glyph_extents_by_id(&self, glyph_id: u32, font_size: Au) -> Option<(Au, Au, Au, Au, Au)> {
+        let gm = self
+            .skrifa_font
+            .glyph_metrics()
+            .scaled_f32(font_size.to_f32_px());
+        let gid = read_fonts::types::GlyphId::new(glyph_id);
+        let advance = Au::from_f32_px(gm.h_advance(gid));
+        let ext = gm.extents(gid)?;
+        Some((
+            advance,
+            Au::from_f32_px(ext.y_bearing),
+            Au::from_f32_px(ext.height - ext.y_bearing),
+            Au::from_f32_px(ext.x_bearing),
+            Au::from_f32_px(ext.width.max(0.0)),
+        ))
+    }
+
     #[inline]
     pub fn glyph_index(&self, codepoint: char) -> Option<GlyphId> {
         {

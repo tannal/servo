@@ -286,6 +286,29 @@ impl LayoutBoxBase {
         );
     }
 
+    /// Look up or compute and cache intrinsic inline content sizes on this base.
+    pub(crate) fn cached_inline_content_sizes_with(
+        &self,
+        constraint_space: &ConstraintSpace,
+        compute: impl FnOnce() -> InlineContentSizesResult,
+    ) -> InlineContentSizesResult {
+        let maybe_block_size = constraint_space.block_size;
+        let has_quirky = constraint_space.has_quirky_block_size;
+        if let Some((cached_block, cached_quirky, cached_result)) =
+            &*self.cached_inline_content_size.borrow()
+        {
+            if !cached_result.depends_on_block_constraints
+                || (*cached_block == maybe_block_size && *cached_quirky == has_quirky)
+            {
+                return *cached_result;
+            }
+        }
+        let result = compute();
+        *self.cached_inline_content_size.borrow_mut() =
+            Some((maybe_block_size, has_quirky, result));
+        result
+    }
+
     pub(crate) fn cached_same_formatting_context_block_if_applicable(
         &self,
         containing_block: &ContainingBlock,

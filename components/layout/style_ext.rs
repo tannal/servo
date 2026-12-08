@@ -81,6 +81,21 @@ impl DisplayGeneratingBox {
         info: &NodeAndStyleInfo,
     ) -> Self {
         if matches!(contents, Contents::NonReplaced(_)) {
+            if let DisplayGeneratingBox::OutsideInside {
+                outside,
+                inside: DisplayInside::Flow { .. } | DisplayInside::FlowRoot { .. },
+            } = self
+                && layout_api::LayoutNode::as_element(&info.node).is_some_and(|el| {
+                    crate::wasm_layout::plugin_claims_namespace(
+                        layout_api::LayoutElement::namespace(&el).as_ref(),
+                    )
+                })
+            {
+                return DisplayGeneratingBox::OutsideInside {
+                    outside: *outside,
+                    inside: DisplayInside::Wasm,
+                };
+            }
             return *self;
         }
         // The spec quotes below only mention replaced elements, but browsers agree
@@ -139,6 +154,7 @@ pub(crate) enum DisplayInside {
     Flex,
     Grid,
     Table,
+    Wasm,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

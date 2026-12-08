@@ -64,6 +64,7 @@ pub(crate) enum IndependentFormattingContextContents {
     Flex(FlexContainer),
     Grid(TaffyContainer),
     Table(Table),
+    Wasm(crate::wasm_layout::formatting_context::WasmFormattingContext),
     // Other layout modes go here
 }
 
@@ -83,6 +84,7 @@ impl IndependentFormattingContextContents {
                 taffy_container.subtree_size()
             },
             IndependentFormattingContextContents::Table(table) => table.subtree_size(),
+            IndependentFormattingContextContents::Wasm(wasm) => wasm.subtree_size(),
         }
     }
 }
@@ -266,6 +268,14 @@ impl IndependentFormattingContext {
                     propagated_data,
                 ))
             },
+            DisplayInside::Wasm => IndependentFormattingContextContents::Wasm(
+                crate::wasm_layout::formatting_context::WasmFormattingContext::construct(
+                    context,
+                    node_and_style_info,
+                    non_replaced_contents,
+                    propagated_data,
+                ),
+            ),
         }
     }
 
@@ -421,6 +431,9 @@ impl IndependentFormattingContext {
             IndependentFormattingContextContents::Table(table) => {
                 table.repair_style(context, new_style, &self.base)
             },
+            IndependentFormattingContextContents::Wasm(wasm) => {
+                wasm.repair_style(context, node, new_style)
+            },
         }
     }
 
@@ -526,6 +539,11 @@ impl IndependentFormattingContext {
                 positioning_context,
                 containing_block_for_children,
                 containing_block,
+            ),
+            IndependentFormattingContextContents::Wasm(wasm) => wasm.layout(
+                layout_context,
+                positioning_context,
+                containing_block_for_children,
             ),
         }
     }
@@ -635,6 +653,7 @@ impl IndependentFormattingContext {
             IndependentFormattingContextContents::Flex(fc) => fc.layout_style(),
             IndependentFormattingContextContents::Grid(fc) => fc.layout_style(),
             IndependentFormattingContextContents::Table(fc) => fc.layout_style(None),
+            IndependentFormattingContextContents::Wasm(fc) => LayoutStyle::Default(&fc.base.style),
         }
     }
 
@@ -679,6 +698,9 @@ impl IndependentFormattingContext {
                 contents.attached_to_tree(layout_box)
             },
             IndependentFormattingContextContents::Table(contents) => {
+                contents.attached_to_tree(layout_box)
+            },
+            IndependentFormattingContextContents::Wasm(contents) => {
                 contents.attached_to_tree(layout_box)
             },
         }
@@ -738,6 +760,9 @@ impl ComputeInlineContentSizes for IndependentFormattingContextContents {
                 inner.compute_inline_content_sizes(layout_context, constraint_space)
             },
             Self::Table(inner) => {
+                inner.compute_inline_content_sizes(layout_context, constraint_space)
+            },
+            Self::Wasm(inner) => {
                 inner.compute_inline_content_sizes(layout_context, constraint_space)
             },
         }

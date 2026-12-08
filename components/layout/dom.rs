@@ -149,6 +149,8 @@ pub(super) enum LayoutBox {
     TaffyItemBox(ArcRefCell<TaffyItemBox>),
     Text(ArcRefCell<TextRun>),
     Widget(ArcRefCell<IndependentFormattingContext>),
+    WasmLevel(ArcRefCell<crate::wasm_layout::formatting_context::WasmFormattingContext>),
+    WasmNative(ArcRefCell<IndependentFormattingContext>),
 }
 
 impl LayoutBox {
@@ -172,6 +174,8 @@ impl LayoutBox {
             LayoutBox::TaffyItemBox(taffy_item_box) => taffy_item_box.borrow().with_base(callback),
             LayoutBox::TableLevelBox(table_box) => table_box.with_base(callback),
             LayoutBox::Widget(widget_context) => callback(&widget_context.borrow().base),
+            LayoutBox::WasmLevel(wasm) => callback(&wasm.borrow().base),
+            LayoutBox::WasmNative(native) => callback(&native.borrow().base),
         })
     }
 
@@ -193,6 +197,8 @@ impl LayoutBox {
             },
             LayoutBox::TableLevelBox(table_box) => table_box.with_base_mut(callback),
             LayoutBox::Widget(widget_context) => callback(&mut widget_context.borrow_mut().base),
+            LayoutBox::WasmLevel(wasm) => callback(&mut wasm.borrow_mut().base),
+            LayoutBox::WasmNative(native) => callback(&mut native.borrow_mut().base),
         })
     }
 
@@ -230,6 +236,12 @@ impl LayoutBox {
             LayoutBox::Widget(widget_context) => widget_context
                 .borrow_mut()
                 .repair_style(context, node, new_style),
+            LayoutBox::WasmLevel(wasm) => wasm
+                .borrow_mut()
+                .repair_style(context, node, new_style),
+            LayoutBox::WasmNative(native) => native
+                .borrow_mut()
+                .repair_style(context, node, new_style),
         }
     }
 
@@ -254,6 +266,8 @@ impl LayoutBox {
             LayoutBox::Widget(widget_context) => {
                 widget_context.borrow().attached_to_tree(layout_box)
             },
+            LayoutBox::WasmLevel(wasm) => wasm.borrow().attached_to_tree(layout_box),
+            LayoutBox::WasmNative(native) => native.borrow().attached_to_tree(layout_box),
         }
     }
 
@@ -275,6 +289,8 @@ impl LayoutBox {
             },
             Self::Text(text_run) => WeakLayoutBox::Text(text_run.downgrade()),
             Self::Widget(widget_context) => WeakLayoutBox::Widget(widget_context.downgrade()),
+            Self::WasmLevel(wasm) => WeakLayoutBox::WasmLevel(wasm.downgrade()),
+            Self::WasmNative(native) => WeakLayoutBox::WasmNative(native.downgrade()),
         }
     }
 
@@ -329,8 +345,9 @@ impl LayoutBox {
                     },
                 }
             },
-            LayoutBox::Text(..) => None,
+            LayoutBox::Text(..) | LayoutBox::WasmLevel(..) => None,
             LayoutBox::Widget(widget_context) => callback(&widget_context.borrow()),
+            LayoutBox::WasmNative(native) => callback(&native.borrow()),
         }
     }
 
@@ -374,6 +391,8 @@ pub(super) enum WeakLayoutBox {
     TaffyItemBox(WeakRefCell<TaffyItemBox>),
     Text(WeakRefCell<TextRun>),
     Widget(WeakRefCell<IndependentFormattingContext>),
+    WasmLevel(WeakRefCell<crate::wasm_layout::formatting_context::WasmFormattingContext>),
+    WasmNative(WeakRefCell<IndependentFormattingContext>),
 }
 
 impl WeakLayoutBox {
@@ -393,6 +412,8 @@ impl WeakLayoutBox {
             },
             Self::Text(text_run) => LayoutBox::Text(text_run.upgrade()?),
             Self::Widget(widget_context) => LayoutBox::Widget(widget_context.upgrade()?),
+            Self::WasmLevel(wasm) => LayoutBox::WasmLevel(wasm.upgrade()?),
+            Self::WasmNative(native) => LayoutBox::WasmNative(native.upgrade()?),
         })
     }
 }

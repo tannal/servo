@@ -173,6 +173,30 @@ impl std::fmt::Debug for PhysicalBoxSides {
     }
 }
 
+/// A positioned glyph emitted by a Wasm layout plugin (e.g. stretched operator or radical surd).
+#[derive(Clone, Copy, Debug, MallocSizeOf)]
+pub(crate) struct WasmGlyphInstance {
+    pub glyph_id: u32,
+    pub x_offset: Au,
+    pub y_offset: Au,
+}
+
+/// A run of positioned glyphs rendered in the box's foreground color.
+#[derive(Clone, Debug, MallocSizeOf)]
+pub(crate) struct WasmGlyphRun {
+    pub font_key: webrender_api::FontInstanceKey,
+    pub glyphs: Vec<WasmGlyphInstance>,
+    pub origin: PhysicalPoint<Au>,
+    pub bounds: PhysicalRect<Au>,
+}
+
+/// Generic extra paint primitive emitted by a Wasm layout plugin.
+#[derive(Clone, Debug, MallocSizeOf)]
+pub(crate) enum ExtraPaintOp {
+    ForegroundRect(PhysicalRect<Au>),
+    GlyphRun(WasmGlyphRun),
+}
+
 #[derive(MallocSizeOf)]
 pub(crate) struct BoxFragment {
     pub base: BaseFragment,
@@ -209,6 +233,9 @@ pub(crate) struct BoxFragment {
 
     /// Additional information for block-level boxes.
     pub block_level_layout_info: Option<Box<BlockLevelLayoutInfo>>,
+
+    /// Optional extra paint primitives emitted by a Wasm layout plugin.
+    pub extra_paint_ops: Option<Box<Vec<ExtraPaintOp>>>,
 
     /// The containing spatial tree node of this [`BoxFragment`]. This is assigned during
     /// `StackingContextTree` construction, so isn't available before that time. This is
@@ -265,6 +292,7 @@ impl BoxFragment {
             background_mode: BackgroundMode::Normal,
             rare_data,
             block_level_layout_info: None,
+            extra_paint_ops: None,
             spatial_tree_node: Default::default(),
         }
     }
@@ -272,6 +300,15 @@ impl BoxFragment {
     pub(crate) fn with_baselines(mut self, baselines: Baselines) -> Self {
         self.baselines = baselines;
         self
+    }
+
+    pub(crate) fn with_extra_paint_ops(mut self, ops: Option<Vec<ExtraPaintOp>>) -> Self {
+        self.extra_paint_ops = ops.map(Box::new);
+        self
+    }
+
+    pub(crate) fn extra_paint_ops(&self) -> Option<&[ExtraPaintOp]> {
+        self.extra_paint_ops.as_deref().map(Vec::as_slice)
     }
 
     pub(crate) fn style<'a>(&'a self) -> AtomicRef<'a, ServoArc<ComputedValues>> {

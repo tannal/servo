@@ -1,0 +1,237 @@
+package servo:layout@0.2.0;
+
+/// Core geometric, style, and paint value types shared across host and guest.
+interface types {
+    /// 1/60 of a CSS pixel (`app_units::Au`).
+    type au = s32;
+
+    record size {
+        inline: au,
+        block: au,
+    }
+
+    record point {
+        x: au,
+        y: au,
+    }
+
+    record rect {
+        x: au,
+        y: au,
+        width: au,
+        height: au,
+    }
+
+    record edges {
+        inline-start: au,
+        inline-end: au,
+        block-start: au,
+        block-end: au,
+    }
+
+    record intrinsic-sizes {
+        min-content: au,
+        max-content: au,
+    }
+
+    /// Measurements returned by both host children and guest layouts.
+    /// Ink metrics allow tight mathematical/typographic clearance without
+    /// coupling to CSS line-box leading.
+    record box-metrics {
+        size: size,
+        /// Alphabetic baseline distance from block-start edge.
+        baseline: au,
+        /// Signed ink extent above baseline (defaults to `baseline`).
+        ink-ascent: au,
+        /// Signed ink extent below baseline (defaults to `size.block - baseline`).
+        ink-descent: au,
+        /// Optional opaque domain metadata carried up the tree (e.g. MathML
+        /// italic correction, top accent attachment).
+        custom-metrics: option<list<u8>>,
+    }
+
+    enum direction {
+        ltr,
+        rtl,
+    }
+
+    /// Constraints passed down during layout.
+    record layout-constraint {
+        available-inline: option<au>,
+        available-block: option<au>,
+        /// Optional domain-specific constraint payload forwarded to a child
+        /// (e.g. MathML stretch target).
+        custom-constraint: option<list<u8>>,
+    }
+
+    /// Immutable CSS style snapshot for a node during a layout pass.
+    record style-snapshot {
+        font-id: u64,
+        font-size: au,
+        direction: direction,
+        pbm-padding: edges,
+        pbm-border: edges,
+        pbm-margin: edges,
+        is-in-flow: bool,
+        /// True when `math-style: compact`, false when `math-style: normal` (display).
+        math-style-compact: bool,
+        /// True when `math-shift: compact` (cramped).
+        math-shift-compact: bool,
+        math-depth: s8,
+        /// True when `text-transform: math-auto`.
+        text-transform-math-auto: bool,
+    }
+
+    /// Snapshot of an element participating in custom layout.
+    record node-info {
+        namespace: string,
+        tag: string,
+        /// Direct text content for leaf/token elements (e.g. `<mo>`, `<mi>`).
+        text: option<string>,
+        /// Element attributes `(local-name, value)`.
+        attributes: list<tuple<string, string>>,
+        style: style-snapshot,
+    }
+
+    /// A single positioned glyph inside a `glyph-run`.
+    record glyph-instance {
+        glyph-id: u32,
+        x: au,
+        y: au,
+    }
+
+    /// A run of positioned glyphs rendered in the box's foreground color.
+    record glyph-run {
+        font-id: u64,
+        font-size: au,
+        origin: point,
+        bounds: rect,
+        glyphs: list<glyph-instance>,
+    }
+
+    /// Extra paint primitives emitted by a custom layout (painted via WebRender).
+    variant paint-op {
+        /// Solid foreground-colored rectangle (fraction bar, radical overbar, rules).
+        foreground-rect(rect),
+        /// Positioned glyph run in foreground color (stretched operators, radical surd).
+        glyph-run(glyph-run),
+    }
+
+    /// Placement of a laid-out child relative to this box's content-box origin.
+    record child-placement {
+        child-index: u32,
+        offset: point,
+    }
+
+    /// Complete result of laying out a node.
+    record layout-output {
+        metrics: box-metrics,
+        placements: list<child-placement>,
+        paint-ops: list<paint-op>,
+        /// When true, the host replaces the box's normal child fragments with
+        /// `paint-ops` (e.g. a stretched `<mo>` glyph replacing its unstretched text).
+        replace-children: bool,
+    }
+}
+
+/// Host font capability — generic OpenType-level interface (not MathML-specific).
+interface fonts {
+    use types.{au};
+
+    record font-line-metrics {
+        ascent: au,
+        descent: au,
+        x-height: au,
+        units-per-em: u16,
+    }
+
+    record glyph-extents {
+        advance: au,
+        ascent: au,
+        descent: au,
+        x-bearing: au,
+        width: au,
+    }
+
+    /// Basic font metrics for `font-id` at `font-size`.
+    line-metrics: func(font-id: u64, font-size: au) -> option<font-line-metrics>;
+
+    /// Map a Unicode scalar value to a glyph ID in `font-id`.
+    map-char: func(font-id: u64, ch: char) -> option<u32>;
+
+    /// Scaled ink extents and horizontal advance for `glyph-id`.
+    get-glyph-extents: func(font-id: u64, font-size: au, glyph-id: u32) -> option<glyph-extents>;
+
+    /// Read a raw OpenType table (e.g. `0x4D415448` = "MATH") once per `font-id`.
+    read-table: func(font-id: u64, tag: u32) -> option<list<u8>>;
+}
+
+/// Host-provided scoped layout context (valid only for one layout/sizing call).
+interface host-context {
+    use types.{au, box-metrics, intrinsic-sizes, layout-constraint, node-info};
+
+    /// Inspect child's tag, attributes, style, and flow status.
+    child-info: func(child-index: u32) -> node-info;
+
+    /// Query child's intrinsic inline sizes (cached by Servo).
+    child-intrinsic-sizes: func(child-index: u32) -> intrinsic-sizes;
+
+    /// Lay out this child with optional constraints / custom payload.
+    child-layout: func(child-index: u32, constraint: layout-constraint) -> box-metrics;
+
+    /// Query guest-defined structural metadata from a child without layout.
+    child-query-custom: func(child-index: u32, query: list<u8>) -> option<list<u8>>;
+
+    /// Resolve a CSS `<length-percentage>` attribute string (e.g. `"0.5em"`, `"120%"`, `"0px"`)
+    /// against the current node's style and a percentage basis.
+    resolve-length-percentage: func(value: string, percentage-basis: au) -> option<au>;
+}
+
+/// Exported by every Wasm layout plugin (e.g. `mathml-core.wasm`).
+interface plugin {
+    use types.{intrinsic-sizes, layout-constraint, layout-output, node-info};
+
+    /// Declarative registration returned once when the component is loaded.
+    record plugin-manifest {
+        name: string,
+        /// XML namespaces claimed by this plugin (e.g. `["http://www.w3.org/1998/Math/MathML"]`).
+        namespaces: list<string>,
+        /// Custom CSS `display: layout(<name>)` names claimed by this plugin.
+        display-names: list<string>,
+        /// Optional UA stylesheet injected automatically upon loading (e.g. `mathml.css`).
+        ua-stylesheet: option<string>,
+        /// Attributes that trigger layout invalidation when mutated.
+        layout-attributes: list<string>,
+    }
+
+    /// Called once when Servo loads the `.wasm` component.
+    register: func() -> plugin-manifest;
+
+    /// Optional pre-layout structural query (no geometry, O(1) tree inspection).
+    query-custom: func(
+        node: node-info,
+        child-count: u32,
+        query: list<u8>,
+    ) -> option<list<u8>>;
+
+    /// Compute intrinsic min-content / max-content inline sizes.
+    compute-intrinsic-sizes: func(
+        node: node-info,
+        child-count: u32,
+    ) -> intrinsic-sizes;
+
+    /// Perform full layout: pull-layout children as needed, compute box metrics,
+    /// return child placements and any extra paint ops.
+    layout: func(
+        node: node-info,
+        child-count: u32,
+        constraint: layout-constraint,
+    ) -> layout-output;
+}
+
+world layout-plugin {
+    import fonts;
+    import host-context;
+
+    export plugin;
+}

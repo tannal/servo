@@ -250,6 +250,10 @@ impl<'dom> LayoutElement<'dom> for ServoLayoutElement<'dom> {
                 .is_html_document_for_layout()
     }
 
+    fn namespace(&self) -> &Namespace {
+        self.element.namespace()
+    }
+
     fn is_root(&self) -> bool {
         self.element.is_root()
     }

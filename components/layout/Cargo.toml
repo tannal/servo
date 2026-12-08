@@ -24,6 +24,7 @@ app_units = { workspace = true }
 arrayvec = { workspace = true }
 atomic_refcell = { workspace = true }
 bitflags = { workspace = true }
+cssparser = { workspace = true }
 data-url = { workspace = true }
 embedder_traits = { workspace = true }
 encoding_rs = { workspace = true }
@@ -61,6 +62,7 @@ servo-config = { workspace = true }
 servo-geometry = { workspace = true }
 servo-tracing = { workspace = true }
 servo-url = { workspace = true }
+servo-wasm = { workspace = true }
 servo_arc = { workspace = true }
 smallvec = { workspace = true }
 strum = { workspace = true }
@@ -74,6 +76,7 @@ unicode-script = { workspace = true }
 unicode_categories = { workspace = true }
 url = { workspace = true }
 uuid = { workspace = true }
+wasmtime = { workspace = true, features = ["component-model"] }
 web_atoms = { workspace = true }
 webrender_api = { workspace = true }
 writeable = { workspace = true }

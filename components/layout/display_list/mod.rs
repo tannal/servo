@@ -892,7 +892,54 @@ impl PaintTraversalHandler for DisplayListBuilder<'_> {
             return;
         };
 
-        BuilderForBoxFragment::new(fragment, state.origin).build(self, state)
+        BuilderForBoxFragment::new(fragment, state.origin).build(self, state);
+
+        if let Some(ops) = fragment.extra_paint_ops() {
+            let style = fragment.style();
+            let color = rgba(*style.get_color());
+            let content_origin =
+                state.origin.to_vector() + fragment.content_rect().origin.to_vector();
+            for op in ops {
+                match op {
+                    crate::fragment_tree::ExtraPaintOp::ForegroundRect(bar_rect) => {
+                        let mut rect = *bar_rect;
+                        rect.size.height = rect.size.height.max(Au::from_px(1));
+                        let wr_rect = rect.translate(content_origin).to_webrender();
+                        let common = self.common_properties(state, wr_rect, &style);
+                        self.wr().push_rect(&common, wr_rect, color);
+                    },
+                    crate::fragment_tree::ExtraPaintOp::GlyphRun(run) => {
+                        if run.glyphs.is_empty() {
+                            continue;
+                        }
+                        let origin = content_origin + run.origin.to_vector();
+                        self.glyph_buffer.clear();
+                        for g in &run.glyphs {
+                            let point =
+                                PhysicalPoint::new(origin.x + g.x_offset, origin.y + g.y_offset);
+                            self.glyph_buffer.push(wr::GlyphInstance {
+                                index: g.glyph_id,
+                                point: point.to_webrender(),
+                            });
+                        }
+                        let bounds = run
+                            .bounds
+                            .translate(content_origin)
+                            .to_webrender()
+                            .inflate(16.0, 16.0);
+                        let common = self.common_properties(state, bounds, &style);
+                        self.webrender_display_list_builder.push_text(
+                            &common,
+                            bounds,
+                            &self.glyph_buffer,
+                            run.font_key,
+                            color,
+                            None,
+                        );
+                    },
+                }
+            }
+        }
     }
 
     fn visit_iframe(&mut self, state: &TraversalState, fragment: &Arc<IFrameFragment>) {
