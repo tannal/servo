@@ -94,14 +94,12 @@ textarea:placeholder-shown::-servo-text-control-inner-editor {
 input::placeholder,
 textarea::placeholder {
   color: grey;
+  pointer-events: none !important;
+  user-select: none !important;
 }
 
 input::-servo-text-control-inner-editor {
   pointer-events: auto !important;
-}
-
-input::placeholder {
-  pointer-events: none !important;
 }
 
 input::selection,

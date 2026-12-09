@@ -15,6 +15,7 @@ use style::values::computed::UserSelect;
 use crate::dom::inputevent::HitTestResult;
 use crate::dom::selection::UsedUserSelect;
 use crate::dom::selection_range::{RootedSelectionBoundary, SelectionRange};
+use crate::dom::types::{HTMLInputElement, HTMLTextAreaElement};
 use crate::dom::{Document, Element, Node};
 
 /// Information stored when the start of the drag was triggered via double or triple
@@ -318,9 +319,10 @@ impl Node {
         // > either an editing host or a mutable form control with textual
         // > content, such as textarea.
         //
-        // For form controls, we handle selection separately without looking at
-        // `user-select`.
-        if self.is_editing_host() {
+        let is_text_control = self.is::<HTMLTextAreaElement>() ||
+            self.downcast::<HTMLInputElement>()
+                .is_some_and(HTMLInputElement::is_textual_or_password);
+        if self.is_editing_host() || is_text_control {
             let used_value = UsedUserSelect::Contain;
             cache.insert(cache_key, used_value);
             return used_value;

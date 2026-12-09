@@ -19,7 +19,7 @@ use style::computed_values::visibility::T as Visibility;
 use style::dom::OpaqueNode;
 use style::properties::ComputedValues;
 use style::values::computed::ui::CursorKind;
-use style::values::computed::{Inert, Interactivity};
+use style::values::computed::{Inert, Interactivity, UserSelect};
 use style_traits::CSSPixel;
 use webrender_api::BorderRadius;
 use webrender_api::units::{LayoutPoint, LayoutRect, LayoutSize, RectExt};
@@ -474,6 +474,13 @@ impl ClosestFragmentSearch {
             return;
         };
 
+        let style = text_fragment.style();
+        if style.get_ui().user_select == UserSelect::None &&
+            style.get_inherited_ui().pointer_events == PointerEvents::None
+        {
+            return;
+        }
+
         let (distance, point_in_vertical_bounds) = {
             (
                 text_fragment.distance_to_point_for_glyph_offset(point_in_fragment),
@@ -505,6 +512,12 @@ impl ClosestFragmentSearch {
         self.maybe_update(fragment, point_in_fragment);
         if let Some(children) = fragment.children() {
             for child in children.iter() {
+                if let Fragment::Box(box_fragment) | Fragment::Float(box_fragment) = child &&
+                    box_fragment.base.flags.contains(FragmentFlags::IS_WIDGET) &&
+                    !box_fragment.base.flags.contains(FragmentFlags::IS_BUTTON)
+                {
+                    continue;
+                }
                 let offset = child
                     .base()
                     .map(|base| base.rect().origin)
