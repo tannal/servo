@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>Input and textarea placeholders should not be selectable</title>
+<link rel="help" href="https://drafts.csswg.org/css-ui-4/#content-selection">
+<script src="/resources/testharness.js"></script>
+<script src="/resources/testharnessreport.js"></script>
+<script src="/resources/testdriver.js"></script>
+<script src="/resources/testdriver-actions.js"></script>
+<script src="/resources/testdriver-vendor.js"></script>
+
+<style>
+#container {
+  font-size: 16px;
+}
+#empty-wrapper {
+  padding: 20px;
+}
+</style>
+
+<div id="container"><span id="before">Before</span><input id="input" placeholder="Input placeholder"><textarea id="textarea" placeholder="Textarea placeholder"></textarea><span id="after">After</span></div>
+<div id="empty-wrapper"><input id="alone-input" placeholder="Alone placeholder"></div>
+
+<script>
+function clearSelection() {
+  window.getSelection().removeAllRanges();
+}
+
+test((t) => {
+  t.add_cleanup(clearSelection);
+  const selection = window.getSelection();
+  selection.selectAllChildren(container);
+  assert_equals(selection.toString(), "BeforeAfter", "Selection.toString() should not include placeholder text");
+}, "Selection.selectAllChildren() does not include input or textarea placeholder text");
+
+promise_test(async (t) => {
+  t.add_cleanup(clearSelection);
+  const rect = input.getBoundingClientRect();
+  const y = Math.round(rect.top + rect.height / 2);
+  await new test_driver.Actions()
+    .pointerMove(Math.round(rect.left + 5), y)
+    .pointerDown()
+    .pointerMove(Math.round(rect.right - 5), y)
+    .pointerUp()
+    .send();
+
+  assert_equals(window.getSelection().toString(), "", "Document selection should not select input placeholder");
+  assert_equals(input.selectionStart, 0, "Input selectionStart should remain 0");
+  assert_equals(input.selectionEnd, 0, "Input selectionEnd should remain 0");
+}, "Dragging across an input with a placeholder does not select the placeholder");
+
+promise_test(async (t) => {
+  t.add_cleanup(clearSelection);
+  const rect = textarea.getBoundingClientRect();
+  const y = Math.round(rect.top + 10);
+  await new test_driver.Actions()
+    .pointerMove(Math.round(rect.left + 5), y)
+    .pointerDown()
+    .pointerMove(Math.round(rect.right - 5), y)
+    .pointerUp()
+    .send();
+
+  assert_equals(window.getSelection().toString(), "", "Document selection should not select textarea placeholder");
+  assert_equals(textarea.selectionStart, 0, "Textarea selectionStart should remain 0");
+  assert_equals(textarea.selectionEnd, 0, "Textarea selectionEnd should remain 0");
+}, "Dragging across a textarea with a placeholder does not select the placeholder");
+
+promise_test(async (t) => {
+  t.add_cleanup(clearSelection);
+  const beforeRect = before.getBoundingClientRect();
+  const afterRect = after.getBoundingClientRect();
+  await new test_driver.Actions()
+    .pointerMove(Math.round(beforeRect.left + 2), Math.round(beforeRect.top + beforeRect.height / 2))
+    .pointerDown()
+    .pointerMove(Math.round(afterRect.right - 2), Math.round(afterRect.top + afterRect.height / 2))
+    .pointerUp()
+    .send();
+
+  const text = window.getSelection().toString();
+  assert_true(text.length > 0, "Surrounding text should be selected");
+  assert_false(text.includes("Input placeholder"), "Selection should not include input placeholder");
+  assert_false(text.includes("Textarea placeholder"), "Selection should not include textarea placeholder");
+}, "Dragging across text surrounding input and textarea does not select their placeholders");
+
+promise_test(async (t) => {
+  t.add_cleanup(clearSelection);
+  const beforeRect = before.getBoundingClientRect();
+  const inputRect = input.getBoundingClientRect();
+  await new test_driver.Actions()
+    .pointerMove(Math.round(beforeRect.left + 2), Math.round(beforeRect.top + beforeRect.height / 2))
+    .pointerDown()
+    .pointerMove(Math.round(inputRect.left + inputRect.width / 2), Math.round(inputRect.top + inputRect.height / 2))
+    .pointerUp()
+    .send();
+
+  assert_false(
+    window.getSelection().toString().includes("Input placeholder"),
+    "Dragging from surrounding text into an input should not select its placeholder"
+  );
+}, "Dragging from surrounding text into an input placeholder does not select the placeholder");
+
+promise_test(async (t) => {
+  t.add_cleanup(clearSelection);
+  const wrapper = document.getElementById("empty-wrapper");
+  const rect = wrapper.getBoundingClientRect();
+  const y = Math.round(rect.top + 5);
+  await new test_driver.Actions()
+    .pointerMove(Math.round(rect.left + 5), y)
+    .pointerDown()
+    .pointerMove(Math.round(rect.right - 5), y)
+    .pointerUp()
+    .send();
+
+  assert_equals(window.getSelection().toString(), "", "Dragging near an input should not select its placeholder");
+}, "Dragging in empty space near an input does not select its placeholder");
+</script>
