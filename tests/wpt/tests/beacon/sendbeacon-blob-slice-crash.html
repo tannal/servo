@@ -1,0 +1,13 @@
+<!doctype html>
+<html class="test-wait">
+<meta charset="utf-8">
+<title>sendBeacon with a sliced Blob after calling blob.text() does not crash</title>
+<script>
+const blob = new Blob([new ArrayBuffer(1)]).slice();
+blob.text();
+navigator.sendBeacon("/beacon/resources/content-type-and-body.py?cmd=put&id=sendbeacon-blob-slice-crash", blob);
+setTimeout(() => {
+  document.documentElement.classList.remove("test-wait");
+}, 300);
+</script>
+</html>
