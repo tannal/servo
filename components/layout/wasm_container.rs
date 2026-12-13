@@ -316,7 +316,7 @@ impl WasmContainer {
         let font = layout_context.font_context.font_group(style.clone_font());
         let math_axis = font
             .first(&layout_context.font_context)
-            .and_then(|f| f.metrics.get().map(|m| m.ascent / 2))
+            .map(|f| f.horizontal_metrics().ascent / 2)
             .unwrap_or(font_size / 3);
         (font_size, math_axis)
     }
