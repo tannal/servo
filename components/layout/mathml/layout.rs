@@ -11,7 +11,7 @@
 use app_units::Au;
 use style::Zero;
 
-use crate::ContainingBlock;
+use crate::containing_block::ContainingBlock;
 use crate::formatting_contexts::Baselines;
 use crate::fragment_tree::{BoxFragment, Fragment, MathPaintInfo};
 use crate::geom::{LogicalRect, LogicalVec2};

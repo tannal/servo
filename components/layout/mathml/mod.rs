@@ -81,7 +81,8 @@ use crate::layout_box_base::{IndependentFormattingContextLayoutResult, LayoutBox
 use crate::positioned::PositioningContext;
 use crate::sizing::InlineContentSizesResult;
 use crate::style_ext::{DisplayGeneratingBox, LayoutStyle};
-use crate::{ConstraintSpace, ContainingBlock, PropagatedBoxTreeData};
+use crate::containing_block::{ConstraintSpace, ContainingBlock};
+use crate::PropagatedBoxTreeData;
 use layout_api::{LayoutElement, LayoutNode};
 
 pub(crate) use self::mfrac::MathFractionBlock;
@@ -148,7 +149,7 @@ impl<'a, 'dom> TraversalHandler<'dom> for MathTraversalBuilder<'a, 'dom> {
                     },
                     block_container => {
                         // Fallback when <mo> is empty or forced into a BFC (e.g. by overflow: hidden)
-                        let bfc = BlockFormattingContext::from_block_container(block_container);
+                        let bfc = BlockFormattingContext::from_block_container(block_container, crate::flow::BlockFormattingContextKind::new(info));
                         let contents = IndependentFormattingContextContents::Flow(bfc);
                         let independent_fc = IndependentFormattingContext::new(
                             LayoutBoxBase::new(info.into(), info.style.clone()),
@@ -179,7 +180,7 @@ impl<'a, 'dom> TraversalHandler<'dom> for MathTraversalBuilder<'a, 'dom> {
                 }
 
                 let block_container = block_builder.finish();
-                let bfc = BlockFormattingContext::from_block_container(block_container);
+                let bfc = BlockFormattingContext::from_block_container(block_container, crate::flow::BlockFormattingContextKind::new(info));
                 let contents = IndependentFormattingContextContents::Flow(bfc);
 
                 let independent_fc = IndependentFormattingContext::new(

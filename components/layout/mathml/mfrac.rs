@@ -50,7 +50,7 @@ use crate::mathml::{MathBoxMetrics, MathLayoutResult, MathStretchTarget, transla
 use crate::positioned::PositioningContext;
 use crate::sizing::{ContentSizes, InlineContentSizesResult, Size};
 use crate::style_ext::LayoutStyle;
-use crate::{ConstraintSpace, ContainingBlock};
+use crate::containing_block::{ConstraintSpace, ContainingBlock};
 
 /// Baseline shifts after enforcing the font's minimum clearances.
 #[derive(Debug, Clone, Copy)]

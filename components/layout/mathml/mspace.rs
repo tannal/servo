@@ -34,7 +34,7 @@ use crate::mathml::{MathBoxMetrics, MathLayoutResult, MathStretchTarget};
 use crate::positioned::PositioningContext;
 use crate::sizing::{ContentSizes, InlineContentSizesResult};
 use crate::style_ext::LayoutStyle;
-use crate::{ConstraintSpace, ContainingBlock};
+use crate::containing_block::{ConstraintSpace, ContainingBlock};
 
 /// Explicit empty notation with declared dimensions and an alphabetic baseline.
 /// It has no glyph or operands, but its ordinary CSS box can still paint.

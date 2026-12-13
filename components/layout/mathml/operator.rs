@@ -39,7 +39,7 @@ use crate::mathml::{
 use crate::positioned::PositioningContext;
 use crate::sizing::{ComputeInlineContentSizes, InlineContentSizesResult, LazySize};
 use crate::style_ext::LayoutStyle;
-use crate::{ConstraintSpace, ContainingBlock};
+use crate::containing_block::{ConstraintSpace, ContainingBlock};
 
 /// Partial compatibility fallback, not the Core operator dictionary. In
 /// particular, dictionary defaults depend on operator form, and a large operator

@@ -34,7 +34,7 @@ use crate::mathml::{MathBoxMetrics, MathLayoutResult, MathStretchTarget};
 use crate::positioned::{PositioningContext, PositioningContextLength};
 use crate::sizing::InlineContentSizesResult;
 use crate::style_ext::{ComputedValuesExt, PaddingBorderMargin};
-use crate::{ConstraintSpace, ContainingBlock};
+use crate::containing_block::{ConstraintSpace, ContainingBlock};
 
 /// Math-token wrapper around ordinary CSS layout. Structural token identity is
 /// retained even when content uses HTML/CSS layout; measured size and space-like
