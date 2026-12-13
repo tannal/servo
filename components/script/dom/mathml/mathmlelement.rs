@@ -86,13 +86,8 @@ impl VirtualMethods for MathMLElement {
 
     fn parse_plain_attribute(&self, name: &LocalName, value: DOMString) -> AttrValue {
         match *name {
-            local_name!("width")
-            | local_name!("height")
-            | local_name!("depth")
-            | local_name!("linethickness")
-            | local_name!("lspace")
-            | local_name!("rspace")
-            | local_name!("voffset") => {
+            ref attr_name if matches!(&**attr_name, "width" | "height" | "depth" |
+                "linethickness" | "lspace" | "rspace" | "voffset") => {
                 let value_str = &value.str();
                 let parser = &mut cssparser::Parser::new(value_str);
                 let doc = self.owner_document();
@@ -143,13 +138,8 @@ impl VirtualMethods for MathMLElement {
                     element.update_nonce_internal_slot(String::new(), cx.no_gc());
                 },
             },
-            local_name!("linethickness")
-            | local_name!("width")
-            | local_name!("height")
-            | local_name!("depth")
-            | local_name!("lspace")
-            | local_name!("rspace")
-            | local_name!("voffset") => {
+            ref attr_name if matches!(&**attr_name, "width" | "height" | "depth" |
+                "linethickness" | "lspace" | "rspace" | "voffset") => {
                 self.upcast::<Node>().dirty(cx.no_gc(), NodeDamage::Other);
             },
             _ => {},

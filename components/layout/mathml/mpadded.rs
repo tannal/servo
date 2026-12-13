@@ -115,7 +115,7 @@ impl MathPaddedBlock {
         };
 
         let lspace = parse_attr(local_name!("lspace"));
-        let voffset = parse_attr(local_name!("voffset"));
+        let voffset = parse_attr(web_atoms::LocalName::from("voffset"));
         let width = parse_attr(local_name!("width"));
         let height = parse_attr(local_name!("height"));
         let depth = parse_attr(local_name!("depth"));
