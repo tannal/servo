@@ -65,7 +65,7 @@ impl MathTextBlock {
             Au::zero,
             None,
             false,
-            || None,
+            None,
         );
 
         let result = self.formatting_context.layout(
