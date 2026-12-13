@@ -75,7 +75,7 @@ impl FractionMetrics {
         }
 
         let (axis_height, default_thickness) = font
-            .and_then(|font| font.metrics.get())
+            .map(|font| font.horizontal_metrics())
             .map(|metrics| {
                 let axis_height = if metrics.x_height > Au::zero() {
                     metrics.x_height / 2
@@ -479,7 +479,7 @@ impl MathFractionBlock {
             metrics
         } else {
             let (axis_height, default_thickness) = font_ref
-                .and_then(|font| font.metrics.get())
+                .map(|font| font.horizontal_metrics())
                 .map(|metrics| {
                     let axis_height = if metrics.x_height > Au::zero() {
                         metrics.x_height / 2

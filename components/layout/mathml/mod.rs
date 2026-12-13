@@ -233,14 +233,11 @@ impl MathLayoutOutput {
 
 /// Computes the math axis height (distance from baseline to math axis).
 pub(crate) fn math_axis_height(font: &FontRef) -> Au {
-    if let Some(metrics) = font.metrics.get() {
-        if metrics.x_height > Au::zero() {
-            metrics.x_height / 2
-        } else {
-            metrics.ascent / 3
-        }
+    let metrics = font.horizontal_metrics();
+    if metrics.x_height > Au::zero() {
+        metrics.x_height / 2
     } else {
-        Au::from_px(4)
+        metrics.ascent / 3
     }
 }
 /// Helper to translate a slice of fragments by a 2D offset.
