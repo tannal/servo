@@ -275,6 +275,7 @@ pub(crate) enum ScriptType {
 pub(crate) enum TracedScript {
     Classic(Box<ClassicScript>),
     Module(#[conditional_malloc_size_of] Rc<ModuleTree>),
+    WasmComponent(Vec<u8>),
 }
 
 #[expect(clippy::large_enum_variant)]
@@ -297,6 +298,7 @@ impl From<Script> for TracedScript {
             Script::ImportMap(_) => {
                 unreachable!("Import maps are executed immediately, traced variant is not needed")
             },
+            Script::WasmComponent(bytes) => TracedScript::WasmComponent(bytes),
         }
     }
 }
@@ -309,6 +311,7 @@ impl From<TracedScript> for Script {
                 Script::Classic(RootedTraceableBox::from_box(classic))
             },
             TracedScript::Module(module) => Script::Module(RootedTraceableBox::new(module)),
+            TracedScript::WasmComponent(bytes) => Script::WasmComponent(bytes),
         }
     }
 }
@@ -382,13 +385,9 @@ impl FetchResponseListener for ClassicContext {
 
         let elem = self.elem.root();
 
-        if elem.script_type() == Some(ScriptType::WasmComponent) {
+        if matches!(elem.script_type(), Some(ScriptType::WasmComponent)) {
             let wasm_bytes = self.data.to_vec();
-            println!(
-                "[Servo Wasm Debug]: Downloaded Wasm bytes = {}",
-                wasm_bytes.len()
-            );
-            *elem.result.borrow_mut() = Some(Box::new(Ok(Script::WasmComponent(wasm_bytes))));
+            *elem.result.borrow_mut() = Some(Ok(TracedScript::WasmComponent(wasm_bytes)));
             elem.finish_fetching_a_script(cx, self.kind);
             return;
         }
@@ -884,7 +883,6 @@ impl HTMLScriptElement {
                     );
                 },
                 ScriptType::WasmComponent => {
-                    let script = DomRoot::from_ref(self);
                     // Reuse Servo's fetch pipeline to fetch the raw bytes asynchronously
                     fetch_a_classic_script(
                         self,
@@ -1185,6 +1183,13 @@ impl HTMLScriptElement {
 
                 let type_attr_value = ty.as_attr_ref().value();
 
+                if type_attr_value
+                    .trim_matches(HTML_SPACE_CHARACTERS)
+                    .eq_ignore_ascii_case("wasm-component")
+                {
+                    return Some(ScriptType::WasmComponent);
+                }
+
                 // Step 9. If the script block's type string is a JavaScript MIME type essence match,
                 // or el has a type attribute whose value with leading and trailing ASCII whitespace
                 // stripped is a JavaScript MIME type essence match, then set el's type to "classic".
@@ -1193,13 +1198,6 @@ impl HTMLScriptElement {
                         .trim_matches(HTML_SPACE_CHARACTERS)
                         .eq_ignore_ascii_case(mime)
                 });
-
-                if type_attr_value
-                    .trim_matches(HTML_SPACE_CHARACTERS)
-                    .eq_ignore_ascii_case("wasm-component")
-                {
-                    return Some(ScriptType::WasmComponent);
-                }
 
                 is_a_javascript_mime.then_some(ScriptType::Classic)
             },
