@@ -426,9 +426,7 @@ impl AnimationManager {
 
                 let target_matches = if subtree {
                     &*target == element ||
-                        element
-                            .upcast::<Node>()
-                            .is_ancestor_of(target.upcast::<Node>())
+                        target.upcast::<Node>().ancestors().any(|ancestor| &*ancestor == element.upcast::<Node>())
                 } else {
                     &*target == element
                 };
