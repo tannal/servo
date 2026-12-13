@@ -143,7 +143,7 @@ pub(crate) struct MathFragment {
 impl MathFragment {
     pub fn print(&self, tree: &mut PrintTree) {
         tree.new_level(format!("MathFragment kind={:?}", self.kind));
-        self.box_fragment.print(tree);
+        self.box_fragment.print(tree, "Math");
         tree.end_level();
     }
 }

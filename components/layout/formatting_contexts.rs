@@ -657,7 +657,7 @@ impl IndependentFormattingContext {
             IndependentFormattingContextContents::Flow(bfc) if bfc.is_table_cell() => None,
             // Aspect ratio on tables is underspecified.
             // https://github.com/w3c/csswg-drafts/issues/11419
-            IndependentFormattingContextContents::Table(_) => None,
+            IndependentFormattingContextContents::Table(_) | IndependentFormattingContextContents::Wasm(_) => None,
             IndependentFormattingContextContents::Flow(_) |
             IndependentFormattingContextContents::Flex(_) |
             IndependentFormattingContextContents::Grid(_) => self

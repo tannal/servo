@@ -36,7 +36,8 @@ use crate::sizing::{
 };
 use crate::style_ext::LayoutStyle;
 use crate::wasm_layout::{self, CustomBoxMetrics};
-use crate::{ConstraintSpace, ContainingBlock, ContainingBlockSize, PropagatedBoxTreeData};
+use crate::containing_block::{ConstraintSpace, ContainingBlock, ContainingBlockSize};
+use crate::PropagatedBoxTreeData;
 
 #[derive(Debug, MallocSizeOf)]
 pub(crate) enum WasmChildBox {
@@ -138,6 +139,8 @@ struct WasmBoxTraversalBuilder<'a, 'dom> {
 }
 
 impl<'a, 'dom> TraversalHandler<'dom> for WasmBoxTraversalBuilder<'a, 'dom> {
+    fn enter_display_contents(&mut self, _: crate::flow::inline::SharedInlineStyles) {}
+    fn leave_display_contents(&mut self) {}
     fn handle_element(
         &mut self,
         info: &NodeAndStyleInfo<'dom>,
@@ -159,7 +162,7 @@ impl<'a, 'dom> TraversalHandler<'dom> for WasmBoxTraversalBuilder<'a, 'dom> {
                     non_replaced.traverse(self.context, info, &mut block_builder);
                 }
                 let block_container = block_builder.finish();
-                let bfc = BlockFormattingContext::from_block_container(block_container);
+                let bfc = BlockFormattingContext::from_block_container(block_container, crate::flow::BlockFormattingContextKind::new(info));
                 let flow = IndependentFormattingContext::new(
                     LayoutBoxBase::new(info.into(), info.style.clone()),
                     IndependentFormattingContextContents::Flow(bfc),
@@ -345,10 +348,7 @@ impl WasmContainer {
                 .inline_content_sizes(layout_context, &constraint_space);
 
             let child_containing_block = ContainingBlock {
-                size: ContainingBlockSize {
-                    inline: content_sizes.sizes.max_content,
-                    block: containing_block.size.block,
-                },
+                size: ContainingBlockSize::new(content_sizes.sizes.max_content, containing_block.block_size()),
                 style: containing_block.style,
             };
 
@@ -358,11 +358,9 @@ impl WasmContainer {
                     .layout(layout_context, positioning_context, &child_containing_block);
 
             let mut frag_inline_width = Au::zero();
-            for frag in &child_layout.fragments {
-                if let Some(base) = frag.base() {
-                    let rect = base.rect();
-                    frag_inline_width = frag_inline_width.max(rect.origin.x + rect.size.width);
-                }
+            for frag in &child_layout.fragments.0 {
+                let rect = &frag.logical_rect;
+                frag_inline_width = frag_inline_width.max(rect.start_corner.inline + rect.size.inline);
             }
 
             let child_width = if frag_inline_width > Au::zero() {
@@ -384,7 +382,7 @@ impl WasmContainer {
                 descent,
             });
 
-            child_outputs.push(child_layout.fragments);
+            child_outputs.push(child_layout.fragments.0);
         }
 
         // 2. Query Wasm Layout
@@ -412,9 +410,8 @@ impl WasmContainer {
                     let translation =
                         PhysicalVec::new(physical_padding.left + ox, physical_padding.top + oy);
                     for frag in &mut frags {
-                        if let Some(base) = frag.base() {
-                            base.translate_rect(translation.into());
-                        }
+                        frag.logical_rect.start_corner.inline += translation.x;
+                        frag.logical_rect.start_corner.block += translation.y;
                     }
                     child_fragments.extend(frags);
                 }
@@ -442,9 +439,8 @@ impl WasmContainer {
                     let y_offset = max_ascent - child_metrics.ascent;
                     let translation = PhysicalVec::new(current_x, physical_padding.top + y_offset);
                     for frag in &mut frags {
-                        if let Some(base) = frag.base() {
-                            base.translate_rect(translation.into());
-                        }
+                        frag.logical_rect.start_corner.inline += translation.x;
+                        frag.logical_rect.start_corner.block += translation.y;
                     }
                     current_x += child_metrics.width;
                     child_fragments.extend(frags);
@@ -467,17 +463,14 @@ impl WasmContainer {
                 inline: total_inline,
                 block: total_block,
             },
-        }
-        .as_physical(Some(containing_block));
+        };
 
         let box_frag = BoxFragment::new(
             self.base.base_fragment_info.clone(),
             self.base.style.clone(),
-            child_fragments,
-            content_rect,
-            physical_padding,
-            pbm.border.to_physical(writing_mode),
-            pbm.margin.auto_is(Au::zero).to_physical(writing_mode),
+            crate::fragment_tree::FragmentChildren(child_fragments),
+            content_rect.size.to_physical_size(writing_mode),
+            crate::fragment_tree::PhysicalBoxSides {padding:physical_padding, border:pbm.border.to_physical(writing_mode), margin:pbm.margin.auto_is(Au::zero).to_physical(writing_mode)},
             None,
         )
         .with_baselines(Baselines {
@@ -490,10 +483,10 @@ impl WasmContainer {
         });
 
         IndependentFormattingContextLayoutResult {
-            fragments: vec![Fragment::Math(Arc::new(MathFragment {
+            fragments: crate::fragment_tree::FragmentChildren(vec![crate::fragment_tree::FragmentAndLogicalRect::new(Fragment::Math(Arc::new(MathFragment {
                 box_fragment: box_frag.into(),
                 kind: MathFragmentKind::Fraction { bar_rect },
-            }))],
+            })), content_rect)]),
             content_block_size: total_block,
             content_inline_size_for_table: None,
             baselines: Baselines {

@@ -628,22 +628,9 @@ impl Fragment {
             },
             Fragment::Math(math_fragment) => {
                 let box_fragment = &math_fragment.box_fragment;
-                if mode == StackingContextBuildMode::SkipHoisted &&
-                    box_fragment.style().get_box().position.is_absolutely_positioned()
-                {
-                    return;
+                if !box_fragment.style().get_box().position.is_absolutely_positioned() {
+                    box_fragment.build_stacking_context_tree(stacking_context_tree, containing_block_info, stacking_context, parent_info);
                 }
-            
-                box_fragment.build_stacking_context_tree(
-                    Fragment::Box(box_fragment.clone()),
-                    stacking_context_tree,
-                    containing_block,
-                    containing_block_info,
-                    stacking_context,
-                    text_decorations,
-                    container_timing_roots,
-                    participates_in_3d_rendering_context
-                );
             },
             Fragment::LayoutRoot(..) => {
                 // These fragments are processed at their originating
