@@ -322,6 +322,21 @@ pub struct TimelineMarker {
 pub enum TimelineMarkerType {
     Reflow,
     DOMEvent,
+    GarbageCollection,
+}
+
+/// Real-time memory breakdown collected from a script thread for DevTools
+/// Timeline/Memory actors and web developer observability.
+#[derive(Clone, Debug, Default, Deserialize, MallocSizeOf, Serialize)]
+pub struct TimelineMemoryMeasurement {
+    pub js_gc_bytes: u64,
+    pub dom_size: u64,
+    pub style_size: u64,
+    pub other_size: u64,
+    pub total_size: u64,
+    pub live_trusted_dom_refs: u64,
+    pub js_milliseconds: f64,
+    pub non_js_milliseconds: f64,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -454,6 +469,8 @@ pub enum DevtoolScriptControlMsg {
     ),
     /// Withdraw request for live timeline notifications for a given pipeline.
     DropTimelineMarkers(PipelineId, Vec<TimelineMarkerType>),
+    /// Request a real-time memory measurement for the given pipeline.
+    GetMemoryMeasurement(PipelineId, GenericSender<Option<TimelineMemoryMeasurement>>),
     /// Request a callback directed at the given actor name from the next animation frame
     /// executed in the given pipeline.
     RequestAnimationFrame(PipelineId, String),

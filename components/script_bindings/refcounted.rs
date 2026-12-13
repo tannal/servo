@@ -156,6 +156,19 @@ impl LiveDOMReferences {
         });
     }
 
+    /// Returns the number of currently live pinned DOM references (`Trusted<T>`)
+    /// on the current script/worker thread.
+    pub fn live_count() -> usize {
+        LIVE_DOM_REFERENCES.with(|live_references| {
+            live_references
+                .reflectable_table
+                .borrow()
+                .values()
+                .filter(|weak| weak.strong_count() > 0)
+                .count()
+        })
+    }
+
     /// ptr must be a pointer to a type that implements DOMObject.
     /// This is not enforced by the type system to reduce duplicated generic code,
     /// which is acceptable since this method is internal to this module.

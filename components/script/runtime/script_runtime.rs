@@ -29,9 +29,9 @@ use js::glue::{
 use js::jsapi::{
     AsmJSOption, BuildIdCharVector, CompilationType, Dispatchable_MaybeShuttingDown, GCDescription,
     GCOptions, GCProgress, GCReason, Handle as RawHandle, HandleObject, HandleString,
-    HandleValue as RawHandleValue, Heap, JSContext as RawJSContext, JSErrNum, JSGCParamKey,
-    JSGCStatus, JSJitCompilerOption, JSObject, JSSecurityCallbacks, JSString, JSTracer, MimeType,
-    MutableHandleString, PromiseRejectionHandlingState, RuntimeCode,
+    HandleValue as RawHandleValue, Heap, JS_GetGCParameter, JSContext as RawJSContext, JSErrNum,
+    JSGCParamKey, JSGCStatus, JSJitCompilerOption, JSObject, JSSecurityCallbacks, JSString,
+    JSTracer, MimeType, MutableHandleString, PromiseRejectionHandlingState, RuntimeCode,
     ScriptEnvironmentPreparer_Closure, SetProcessBuildIdOp, StreamConsumer as JSStreamConsumer,
 };
 use js::jsval::{JSVal, UndefinedValue};
@@ -55,9 +55,16 @@ use malloc_size_of_derive::MallocSizeOf;
 use profile_traits::mem::{Report, ReportKind};
 use profile_traits::path;
 use profile_traits::time::ProfilerCategory;
+use script_bindings::refcounted::LiveDOMReferences;
 use script_bindings::reflector::DomObject;
 use script_bindings::script_runtime::{mark_runtime_dead, runtime_is_alive, temp_cx};
 use script_bindings::settings_stack::run_a_script;
+#[cfg(feature = "devtools")]
+use servo_base::cross_process_instant::CrossProcessInstant;
+#[cfg(feature = "devtools")]
+use servo_base::generic_channel::GenericSender;
+#[cfg(feature = "devtools")]
+use servo_base::id::PipelineId;
 use servo_config::opts::{self, DiagnosticsLoggingOption};
 use servo_config::pref;
 use servo_url::ServoUrl;
@@ -629,7 +636,9 @@ impl Runtime {
 
             if opts::get()
                 .debug
-                .is_enabled(DiagnosticsLoggingOption::GcProfile)
+                .is_enabled(DiagnosticsLoggingOption::GcProfile) ||
+                cfg!(feature = "tracing") ||
+                cfg!(feature = "devtools")
             {
                 SetGCSliceCallback(cx, Some(gc_slice_callback));
             }
@@ -953,45 +962,185 @@ unsafe extern "C" fn get_size(obj: *mut JSObject) -> usize {
     })
 }
 
-thread_local!(static GC_CYCLE_START: Cell<Option<Instant>> = const { Cell::new(None) });
-thread_local!(static GC_SLICE_START: Cell<Option<Instant>> = const { Cell::new(None) });
+#[derive(Clone, Copy)]
+struct GcCycleState {
+    start_instant: Instant,
+    #[cfg(feature = "devtools")]
+    start_timestamp: CrossProcessInstant,
+    before_js_gc_bytes: u64,
+    gc_number: u64,
+    before_trusted_refs: u64,
+}
+
+thread_local! {
+    static GC_CYCLE_STATE: Cell<Option<GcCycleState>> = const { Cell::new(None) };
+    static GC_SLICE_START: Cell<Option<Instant>> = const { Cell::new(None) };
+    #[cfg(feature = "devtools")]
+    static GC_TIMELINE_SENDERS: RefCell<Vec<(PipelineId, GenericSender<Option<devtools_traits::TimelineMarker>>)>> =
+        const { RefCell::new(Vec::new()) };
+}
+
+#[cfg(feature = "devtools")]
+pub(crate) fn register_gc_timeline_sender(
+    pipeline_id: PipelineId,
+    sender: GenericSender<Option<devtools_traits::TimelineMarker>>,
+) {
+    GC_TIMELINE_SENDERS.with(|senders| {
+        let mut senders = senders.borrow_mut();
+        senders.retain(|(id, _)| *id != pipeline_id);
+        senders.push((pipeline_id, sender));
+    });
+}
+
+#[cfg(feature = "devtools")]
+pub(crate) fn unregister_gc_timeline_sender(pipeline_id: PipelineId) {
+    GC_TIMELINE_SENDERS.with(|senders| {
+        senders.borrow_mut().retain(|(id, _)| *id != pipeline_id);
+    });
+}
 
 #[expect(unsafe_code)]
 unsafe extern "C" fn gc_slice_callback(
-    _cx: *mut RawJSContext,
+    cx: *mut RawJSContext,
     progress: GCProgress,
     desc: *const GCDescription,
 ) {
-    match progress {
-        GCProgress::GC_CYCLE_BEGIN => GC_CYCLE_START.with(|start| {
-            start.set(Some(Instant::now()));
-            println!("GC cycle began");
-        }),
-        GCProgress::GC_SLICE_BEGIN => GC_SLICE_START.with(|start| {
-            start.set(Some(Instant::now()));
-            println!("GC slice began");
-        }),
-        GCProgress::GC_SLICE_END => GC_SLICE_START.with(|start| {
-            let duration = start.get().unwrap().elapsed();
-            start.set(None);
-            println!("GC slice ended: duration={:?}", duration);
-        }),
-        GCProgress::GC_CYCLE_END => GC_CYCLE_START.with(|start| {
-            let duration = start.get().unwrap().elapsed();
-            start.set(None);
-            println!("GC cycle ended: duration={:?}", duration);
-        }),
-    };
-    if !desc.is_null() {
+    let log_stdout = opts::get()
+        .debug
+        .is_enabled(DiagnosticsLoggingOption::GcProfile);
+    let (is_zone, options_str) = if !desc.is_null() {
         let desc: &GCDescription = unsafe { &*desc };
         let options = match desc.options_ {
             GCOptions::Normal => "Normal",
             GCOptions::Shrink => "Shrink",
             GCOptions::Shutdown => "Shutdown",
         };
-        println!("  isZone={}, options={}", desc.isZone_, options);
+        (desc.isZone_, options)
+    } else {
+        (false, "Unknown")
+    };
+
+    match progress {
+        GCProgress::GC_CYCLE_BEGIN => {
+            let before_js_gc_bytes =
+                unsafe { JS_GetGCParameter(cx, JSGCParamKey::JSGC_BYTES) } as u64;
+            let gc_number = unsafe { JS_GetGCParameter(cx, JSGCParamKey::JSGC_NUMBER) } as u64;
+            let before_trusted_refs = LiveDOMReferences::live_count() as u64;
+
+            GC_CYCLE_STATE.with(|state| {
+                state.set(Some(GcCycleState {
+                    start_instant: Instant::now(),
+                    #[cfg(feature = "devtools")]
+                    start_timestamp: CrossProcessInstant::now(),
+                    before_js_gc_bytes,
+                    gc_number,
+                    before_trusted_refs,
+                }));
+            });
+
+            profile_traits::counter_event!(
+                "gc.js_heap_bytes_before",
+                category = "memory",
+                audience = profile_traits::audience::BOTH,
+                value = before_js_gc_bytes,
+                gc_number = gc_number
+            );
+
+            if log_stdout {
+                println!("GC cycle began");
+            }
+        },
+        GCProgress::GC_SLICE_BEGIN => GC_SLICE_START.with(|start| {
+            start.set(Some(Instant::now()));
+            if log_stdout {
+                println!("GC slice began");
+            }
+        }),
+        GCProgress::GC_SLICE_END => GC_SLICE_START.with(|start| {
+            if let Some(started) = start.take() {
+                let duration = started.elapsed();
+                profile_traits::info_event!(
+                    "gc.slice",
+                    category = "gc",
+                    audience = profile_traits::audience::BOTH,
+                    duration_us = duration.as_micros() as u64,
+                    is_zone = is_zone,
+                    options = options_str
+                );
+                if log_stdout {
+                    println!("GC slice ended: duration={:?}", duration);
+                }
+            }
+        }),
+        GCProgress::GC_CYCLE_END => {
+            let after_js_gc_bytes =
+                unsafe { JS_GetGCParameter(cx, JSGCParamKey::JSGC_BYTES) } as u64;
+            let after_trusted_refs = LiveDOMReferences::live_count() as u64;
+
+            if let Some(cycle_state) = GC_CYCLE_STATE.with(|state| state.take()) {
+                let duration = cycle_state.start_instant.elapsed();
+                profile_traits::info_event!(
+                    "gc.cycle",
+                    category = "gc",
+                    audience = profile_traits::audience::BOTH,
+                    duration_us = duration.as_micros() as u64,
+                    before_bytes = cycle_state.before_js_gc_bytes,
+                    after_bytes = after_js_gc_bytes,
+                    reclaimed_bytes = cycle_state
+                        .before_js_gc_bytes
+                        .saturating_sub(after_js_gc_bytes),
+                    before_trusted_refs = cycle_state.before_trusted_refs,
+                    after_trusted_refs = after_trusted_refs,
+                    gc_number = cycle_state.gc_number,
+                    is_zone = is_zone,
+                    options = options_str
+                );
+                profile_traits::counter_event!(
+                    "gc.js_heap_bytes",
+                    category = "memory",
+                    audience = profile_traits::audience::BOTH,
+                    value = after_js_gc_bytes,
+                    gc_number = cycle_state.gc_number
+                );
+                profile_traits::counter_event!(
+                    "gc.live_trusted_dom_refs",
+                    category = "memory",
+                    audience = profile_traits::audience::ENGINE,
+                    value = after_trusted_refs,
+                    gc_number = cycle_state.gc_number
+                );
+
+                #[cfg(feature = "devtools")]
+                {
+                    let end_time = CrossProcessInstant::now();
+                    GC_TIMELINE_SENDERS.with(|senders| {
+                        let mut senders = senders.borrow_mut();
+                        senders.retain(|(_, sender)| {
+                            sender
+                                .send(Some(devtools_traits::TimelineMarker {
+                                    name: "GarbageCollection".to_owned(),
+                                    start_time: cycle_state.start_timestamp,
+                                    start_stack: None,
+                                    end_time,
+                                    end_stack: None,
+                                }))
+                                .is_ok()
+                        });
+                    });
+                }
+
+                if log_stdout {
+                    println!("GC cycle ended: duration={:?}", duration);
+                }
+            }
+        },
+    };
+    if log_stdout {
+        if !desc.is_null() {
+            println!("  isZone={}, options={}", is_zone, options_str);
+        }
+        let _ = stdout().flush();
     }
-    let _ = stdout().flush();
 }
 
 #[expect(unsafe_code)]

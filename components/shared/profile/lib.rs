@@ -65,6 +65,44 @@ macro_rules! __profiling_event {
     }};
 }
 
+/// Standardized audience labels for Servo observability events so that
+/// PerfettoSQL / MCP queries and DevTools projections can filter consistently.
+pub mod audience {
+    /// Internal engine diagnostics (e.g. IPC queues, Rayon scheduling, Rust roots).
+    pub const ENGINE: &str = "engine";
+    /// Web developer facing events (e.g. user timing, Web Vitals, DOM/Layout/Paint).
+    pub const WEBDEV: &str = "webdev";
+    /// Shared events valuable to both engine developers and web developers (e.g. GC, heap size).
+    pub const BOTH: &str = "both";
+}
+
+/// Emit a structured counter sample event (time-series metric) for tracing/Perfetto.
+///
+/// Marks the event with `servo_profiling = true` and `servo_counter = true` along with
+/// `category`, `audience`, and `value` fields so PerfettoSQL / MCP can aggregate and plot
+/// time-series metrics (e.g. post-GC heap floor, live trusted DOM refs) directly.
+///
+/// If the `tracing` feature is disabled, this macro expands to nothing.
+#[macro_export]
+macro_rules! counter_event {
+    ($counter_name:literal, category = $category:expr, audience = $audience:expr, value = $value:expr $(, $($fields:tt)+)?) => {{
+        #[cfg(feature = "tracing")]
+        $crate::servo_tracing::info!(
+            name: $counter_name,
+            servo_profiling = true,
+            servo_counter = true,
+            category = $category,
+            audience = $audience,
+            value = $value
+            $(, $($fields)+)?
+        );
+        #[cfg(not(feature = "tracing"))]
+        {
+            let _ = ($category, $audience, $value);
+        }
+    }};
+}
+
 /// Provides API compatible dummies for the tracing-rs APIs we use
 /// if tracing is disabled. Hence, nothing will be traced
 pub mod dummy_tracing {
