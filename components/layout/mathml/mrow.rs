@@ -21,7 +21,8 @@ use crate::mathml::{MathLayoutOutput, MathTraversalBuilder, math_axis_height, tr
 use crate::positioned::PositioningContext;
 use crate::sizing::{ContentSizes, InlineContentSizesResult, SizeConstraint};
 use crate::style_ext::{DisplayGeneratingBox, LayoutStyle};
-use crate::{ConstraintSpace, ContainingBlock, ContainingBlockSize, PropagatedBoxTreeData};
+use crate::containing_block::{ConstraintSpace, ContainingBlock, ContainingBlockSize};
+use crate::PropagatedBoxTreeData;
 use style::Zero;
 
 #[derive(Debug, MallocSizeOf)]

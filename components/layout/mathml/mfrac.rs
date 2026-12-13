@@ -36,7 +36,7 @@ use crate::mathml::{MathLayoutOutput, translate_fragments};
 use crate::positioned::PositioningContext;
 use crate::sizing::{ContentSizes, InlineContentSizesResult, Size, SizeConstraint};
 use crate::style_ext::LayoutStyle;
-use crate::{ConstraintSpace, ContainingBlock, ContainingBlockSize};
+use crate::containing_block::{ConstraintSpace, ContainingBlock, ContainingBlockSize};
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct FractionParameters {
@@ -447,6 +447,7 @@ impl MathFractionBlock {
             Some(available_inline_size),
             || children_width.into(),
             false,
+            || None,
         );
 
         let is_display = style.get_font().math_style == MathStyle::Normal;

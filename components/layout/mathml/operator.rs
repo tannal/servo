@@ -26,7 +26,7 @@ use crate::mathml::MathLayoutOutput;
 use crate::positioned::PositioningContext;
 use crate::sizing::{ComputeInlineContentSizes, InlineContentSizesResult, LazySize};
 use crate::style_ext::LayoutStyle;
-use crate::{ConstraintSpace, ContainingBlock};
+use crate::containing_block::{ConstraintSpace, ContainingBlock};
 
 fn is_default_stretchy_char(ch: char) -> bool {
     matches!(
