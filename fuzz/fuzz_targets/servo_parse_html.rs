@@ -1,30 +1,18 @@
 #![no_main]
 
-use std::cell::RefCell;
-use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use dpi::PhysicalSize;
 use libfuzzer_sys::fuzz_target;
-use servo::resources::{Resource, ResourceReaderMethods};
+use servo_default_resources as _;
 use servo::{
     EventLoopWaker, LoadStatus, RenderingContext, Servo, ServoBuilder,
-    SoftwareRenderingContext, WebView, WebViewBuilder, submit_resource_reader,
+    SoftwareRenderingContext, WebView, WebViewBuilder,
 };
 use url::Url;
 
-struct FuzzResourceReader;
-
-impl ResourceReaderMethods for FuzzResourceReader {
-    fn read(&self, _res: Resource) -> Vec<u8> { vec![] }
-    fn sandbox_access_files(&self) -> Vec<PathBuf> { vec![] }
-    fn sandbox_access_files_dirs(&self) -> Vec<PathBuf> { vec![] }
-}
-
-static FUZZ_RESOURCE_READER: FuzzResourceReader = FuzzResourceReader;
-submit_resource_reader!(&FUZZ_RESOURCE_READER);
 
 pub struct ServoFuzzerHelper {
     servo: Servo,
