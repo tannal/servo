@@ -8,6 +8,7 @@ edition = "2021"
 cargo-fuzz = true
 
 [dependencies]
+rustls = { workspace = true, features = ["aws-lc-rs"] }
 html5ever = { workspace = true }
 libfuzzer-sys = "0.4"
 dpi = { workspace =  true }

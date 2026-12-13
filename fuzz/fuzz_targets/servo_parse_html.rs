@@ -21,6 +21,8 @@ pub struct ServoFuzzerHelper {
 
 impl ServoFuzzerHelper {
     pub fn new() -> Self {
+        // Servo embedders must install a TLS provider before starting the network thread.
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let rendering_context = Rc::new(
             SoftwareRenderingContext::new(PhysicalSize { width: 100, height: 100 })
                 .expect("Could not create SoftwareRenderingContext"),

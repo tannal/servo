@@ -8960,6 +8960,7 @@ dependencies = [
  "dpi",
  "html5ever",
  "libfuzzer-sys",
+ "rustls",
  "servo",
  "servo-default-resources",
  "url",
