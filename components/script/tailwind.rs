@@ -167,7 +167,7 @@ pub(crate) fn flush(cx: &mut JSContext) {
     let document = global.as_window().Document();
     let mut class_set: HashSet<String> = SEEN.with(|seen| seen.borrow().clone());
     if let Some(root) = document.GetDocumentElement() {
-        collect_document_classes(cx, &root, &mut class_set);
+        collect_document_classes(&root, &mut class_set);
     }
     let classes: Vec<String> = class_set.into_iter().collect();
     let compiled = compile(&classes).unwrap_or_else(|error| {
@@ -210,14 +210,13 @@ pub(crate) fn flush(cx: &mut JSContext) {
 }
 
 fn collect_document_classes(
-    cx: &mut JSContext,
     root: &Element,
     classes: &mut HashSet<String>,
 ) {
     let mut stack: Vec<DomRoot<Node>> = vec![DomRoot::from_ref(root.upcast::<Node>())];
     while let Some(node) = stack.pop() {
         if let Some(element) = node.downcast::<Element>() {
-            if let Some(class) = element.GetAttribute(cx, DOMString::from_static("class")) {
+            if let Some(class) = element.GetAttribute(DOMString::from_static("class")) {
                 for token in class.to_string().split_whitespace() {
                     classes.insert(token.to_string());
                 }

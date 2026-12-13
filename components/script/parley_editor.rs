@@ -549,7 +549,7 @@ pub(crate) fn register_component(
 
     if canvas
         .upcast::<crate::dom::element::Element>()
-        .GetAttribute(cx, DOMString::from_static("tabindex"))
+        .GetAttribute(DOMString::from_static("tabindex"))
         .is_none()
     {
         set_attr(
