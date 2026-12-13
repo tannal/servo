@@ -1290,7 +1290,7 @@ impl ParserContext {
             ),
         };
 
-        parser.push_string_input_chunk(html_content);
+        parser.push_string_input_chunk(cx, html_content);
         parser.last_chunk_received.set(true);
         if !parser.suspended.get() {
             parser.parse_sync(cx);
