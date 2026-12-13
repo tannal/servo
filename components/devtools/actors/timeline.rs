@@ -138,7 +138,11 @@ impl TimelineActor {
         script_sender: GenericSender<DevtoolScriptControlMsg>,
         registry: Arc<Mutex<ActorRegistry>>,
     ) -> TimelineActor {
-        let marker_types = vec![TimelineMarkerType::Reflow, TimelineMarkerType::DOMEvent];
+        let marker_types = vec![
+            TimelineMarkerType::Reflow,
+            TimelineMarkerType::DOMEvent,
+            TimelineMarkerType::GarbageCollection,
+        ];
 
         TimelineActor {
             name,
@@ -225,8 +229,11 @@ impl Actor for TimelineActor {
                 if let Some(with_memory) = msg.get("withMemory") &&
                     let Some(true) = with_memory.as_bool()
                 {
-                    *self.memory_actor.borrow_mut() =
-                        Some(MemoryActor::create(registry, self.scope()));
+                    *self.memory_actor.borrow_mut() = Some(MemoryActor::create(
+                        registry,
+                        self.pipeline_id,
+                        self.script_sender.clone(),
+                    ));
                 }
 
                 // init framerate actor

@@ -6,6 +6,7 @@ use std::cell::{Ref, RefCell, RefMut};
 use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write as _;
 use std::str;
+use std::time::Instant;
 
 use cssparser::{
     AtRuleParser, CowRcStr, DeclarationParser, Delimiter, ParseError, Parser, ParserState,
@@ -14,14 +15,18 @@ use cssparser::{
 use devtools_traits::{
     AncestorData, AttrModification, AutoMargins, ComputedNodeLayout, CssDatabaseProperty,
     EventListenerInfo, GetHTMLType, MatchedRule, NodeInfo, NodeStyle, RuleModification,
-    StyleSheetInfo, TimelineMarker, TimelineMarkerType,
+    StyleSheetInfo, TimelineMarker, TimelineMarkerType, TimelineMemoryMeasurement,
 };
 use html5ever::local_name;
 use js::context::JSContext;
+use js::jsapi::JSGCParamKey;
+use js::rust::wrappers2::JS_GetGCParameter;
 use markup5ever::{LocalName, ns};
+use profile_traits::mem::perform_memory_report;
 use rustc_hash::FxHashMap;
 use script_bindings::codegen::GenericBindings::CSSRuleBinding::CSSRuleMethods;
 use script_bindings::codegen::GenericBindings::NodeBinding::NodeMethods;
+use script_bindings::refcounted::LiveDOMReferences;
 use script_bindings::root::Dom;
 use servo_base::generic_channel::GenericSender;
 use servo_base::id::PipelineId;
@@ -153,6 +158,76 @@ pub(crate) fn handle_drop_timeline_markers(
     if let Some(window) = documents.find_window(pipeline) {
         window.drop_devtools_timeline_markers(marker_types);
     }
+}
+
+#[expect(unsafe_code)]
+pub(crate) fn handle_get_memory_measurement(
+    cx: &mut JSContext,
+    documents: &DocumentCollection,
+    pipeline: PipelineId,
+    reply: GenericSender<Option<TimelineMemoryMeasurement>>,
+) {
+    let Some(document) = documents.find_document(pipeline) else {
+        let _ = reply.send(None);
+        return;
+    };
+
+    let js_start = Instant::now();
+    let js_gc_bytes = unsafe { JS_GetGCParameter(cx, JSGCParamKey::JSGC_BYTES) } as u64;
+    let js_milliseconds = js_start.elapsed().as_secs_f64() * 1000.0;
+
+    let non_js_start = Instant::now();
+    let mut reports = vec![];
+    perform_memory_report(|ops| {
+        document.window().layout().collect_reports(&mut reports, ops);
+        let _ = document.collect_reports(&mut reports, ops);
+    });
+
+    let mut dom_size = 0u64;
+    let mut style_size = 0u64;
+    let mut other_size = 0u64;
+    for report in &reports {
+        let size = report.size as u64;
+        if report
+            .path
+            .iter()
+            .any(|seg| seg.contains("style") || seg.contains("layout"))
+        {
+            style_size = style_size.saturating_add(size);
+        } else if report.path.iter().any(|seg| seg.contains("dom")) {
+            dom_size = dom_size.saturating_add(size);
+        } else {
+            other_size = other_size.saturating_add(size);
+        }
+    }
+    let non_js_milliseconds = non_js_start.elapsed().as_secs_f64() * 1000.0;
+    let total_size = js_gc_bytes
+        .saturating_add(dom_size)
+        .saturating_add(style_size)
+        .saturating_add(other_size);
+    let live_trusted_dom_refs = LiveDOMReferences::live_count() as u64;
+
+    profile_traits::counter_event!(
+        "devtools.memory_sample",
+        category = "memory",
+        audience = profile_traits::audience::BOTH,
+        value = total_size,
+        js_gc_bytes = js_gc_bytes,
+        dom_size = dom_size,
+        style_size = style_size,
+        live_trusted_dom_refs = live_trusted_dom_refs
+    );
+
+    let _ = reply.send(Some(TimelineMemoryMeasurement {
+        js_gc_bytes,
+        dom_size,
+        style_size,
+        other_size,
+        total_size,
+        live_trusted_dom_refs,
+        js_milliseconds,
+        non_js_milliseconds,
+    }));
 }
 
 pub(crate) fn handle_request_animation_frame(

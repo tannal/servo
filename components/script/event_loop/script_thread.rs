@@ -2280,6 +2280,9 @@ impl ScriptThread {
             DevtoolScriptControlMsg::DropTimelineMarkers(id, marker_types) => {
                 devtools::handle_drop_timeline_markers(&documents, id, marker_types)
             },
+            DevtoolScriptControlMsg::GetMemoryMeasurement(id, reply) => {
+                devtools::handle_get_memory_measurement(cx, &documents, id, reply)
+            },
             DevtoolScriptControlMsg::RequestAnimationFrame(id, name) => {
                 devtools::handle_request_animation_frame(&documents, id, name)
             },

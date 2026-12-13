@@ -4469,6 +4469,12 @@ impl Window {
         markers: Vec<devtools_traits::TimelineMarkerType>,
         reply: GenericSender<Option<devtools_traits::TimelineMarker>>,
     ) {
+        if markers.contains(&devtools_traits::TimelineMarkerType::GarbageCollection) {
+            crate::runtime::script_runtime::register_gc_timeline_sender(
+                self.pipeline_id(),
+                reply.clone(),
+            );
+        }
         *self.devtools_marker_sender.borrow_mut() = Some(reply);
         self.devtools_markers.borrow_mut().extend(markers);
     }
@@ -4479,6 +4485,9 @@ impl Window {
     ) {
         let mut devtools_markers = self.devtools_markers.borrow_mut();
         for marker in markers {
+            if marker == devtools_traits::TimelineMarkerType::GarbageCollection {
+                crate::runtime::script_runtime::unregister_gc_timeline_sender(self.pipeline_id());
+            }
             devtools_markers.remove(&marker);
         }
         if devtools_markers.is_empty() {
