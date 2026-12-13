@@ -826,7 +826,6 @@ impl HeadedWindow {
                             webview.notify_input_event(InputEvent::Ime(ImeEvent::Dismissed));
                         }
                     },
-                }
                 },
                 WindowEvent::DroppedFile(dropped_file) => {
                     if let Ok(url) = Url::from_file_path(&dropped_file) {
