@@ -15,7 +15,7 @@ use crate::formatting_contexts::Baselines;
 use crate::fragment_tree::{
     BaseFragmentInfo, BoxFragment, Fragment, MathFragment, MathFragmentKind,
 };
-use crate::geom::{LogicalRect, LogicalVec2, PhysicalVec, ToLogicalWithContainingBlock};
+use crate::geom::{LogicalRect, LogicalVec2, PhysicalVec};
 use crate::layout_box_base::LayoutBoxBase;
 use crate::mathml::{MathLayoutOutput, MathTraversalBuilder, math_axis_height, translate_fragments};
 use crate::positioned::PositioningContext;
@@ -114,10 +114,7 @@ impl MathRowBlock {
                 let constraint_space = ConstraintSpace::new(SizeConstraint::default(), style, None);
                 let content_sizes = child.inline_content_sizes(layout_context, &constraint_space);
                 let child_containing_block = ContainingBlock {
-                    size: ContainingBlockSize {
-                        inline: content_sizes.sizes.max_content,
-                        block: containing_block.size.block,
-                    },
+                    size: ContainingBlockSize::new(content_sizes.sizes.max_content, containing_block.block_size()),
                     style: containing_block.style,
                 };
                 let out = child.layout(
@@ -156,10 +153,7 @@ impl MathRowBlock {
                 let constraint_space = ConstraintSpace::new(SizeConstraint::default(), style, None);
                 let content_sizes = child.inline_content_sizes(layout_context, &constraint_space);
                 let child_containing_block = ContainingBlock {
-                    size: ContainingBlockSize {
-                        inline: content_sizes.sizes.max_content,
-                        block: containing_block.size.block,
-                    },
+                    size: ContainingBlockSize::new(content_sizes.sizes.max_content, containing_block.block_size()),
                     style: containing_block.style,
                 };
                 let out = child.layout(
@@ -197,7 +191,7 @@ impl MathRowBlock {
             start_corner: LogicalVec2::zero(),
             size: content_size,
         }
-        .as_physical(Some(containing_block));
+        ;
         let row_baseline = physical_padding.top + row_max_ascent;
         let baselines = Baselines {
             first: Some(row_baseline),
@@ -206,16 +200,14 @@ impl MathRowBlock {
         let box_fragment = BoxFragment::new(
             self.base.base_fragment_info.clone(),
             self.base.style.clone(),
-            child_fragments,
-            content_rect,
-            physical_padding,
-            pbm.border.to_physical(writing_mode),
-            pbm.margin.auto_is(Au::zero).to_physical(writing_mode),
+            crate::fragment_tree::FragmentChildren(child_fragments),
+            content_rect.size.to_physical_size(writing_mode),
+            crate::fragment_tree::PhysicalBoxSides {padding: physical_padding, border: pbm.border.to_physical(writing_mode), margin: pbm.margin.auto_is(Au::zero).to_physical(writing_mode)},
             None,
         )
         .with_baselines(baselines);
         MathLayoutOutput {
-            fragments: vec![Fragment::Box(box_fragment.into())],
+            fragments: vec![crate::fragment_tree::FragmentAndLogicalRect {fragment: Fragment::Box(box_fragment.into()), logical_rect: content_rect}],
             inline_size: total_inline,
             block_size: total_block,
             ascent: row_baseline,

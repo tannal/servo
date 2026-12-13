@@ -174,7 +174,7 @@ impl MathPaddedBlock {
         layout_context: &LayoutContext,
         positioning_context: &mut PositioningContext,
         containing_block: &ContainingBlock,
-    ) -> Vec<Fragment> {
+    ) -> Vec<crate::fragment_tree::FragmentAndLogicalRect> {
         let style = &self.base.style;
         let writing_mode = style.writing_mode;
         let is_rtl = !writing_mode.is_bidi_ltr();
@@ -191,22 +191,10 @@ impl MathPaddedBlock {
             .layout(layout_context, positioning_context, containing_block, None);
 
         // 2. Measure inner content dimensions
-        let mut inner_width = Au::zero();
-        let mut inner_ascent = Au::zero();
-        let mut inner_descent = Au::zero();
-
+        let inner_width = output.inline_size;
+        let inner_ascent = output.ascent;
+        let inner_descent = output.descent;
         let mut child_fragments = output.fragments;
-
-        for fragment in &child_fragments {
-            if let Some(base) = fragment.base() {
-                let rect = base.rect();
-                inner_width = inner_width.max(rect.origin.x + rect.size.width);
-                inner_ascent = inner_ascent.max(rect.origin.y);
-                inner_descent =
-                    inner_descent.max((rect.origin.y + rect.size.height) - inner_ascent);
-            }
-        }
-
         // 3. Resolve attribute metric overrides
         let resolved_width = self
             .resolve_length(&self.width, inner_width)
@@ -258,19 +246,17 @@ impl MathPaddedBlock {
             start_corner: LogicalVec2::zero(),
             size: content_size,
         }
-        .as_physical(Some(containing_block));
+        ;
 
         let box_fragment = BoxFragment::new(
             self.base.base_fragment_info.clone(),
             self.base.style.clone(),
-            child_fragments,
-            content_rect,
-            physical_padding,
-            pbm.border.to_physical(writing_mode),
-            pbm.margin.auto_is(Au::zero).to_physical(writing_mode),
+            crate::fragment_tree::FragmentChildren(child_fragments),
+            content_rect.size.to_physical_size(writing_mode),
+            crate::fragment_tree::PhysicalBoxSides {padding: physical_padding, border: pbm.border.to_physical(writing_mode), margin: pbm.margin.auto_is(Au::zero).to_physical(writing_mode)},
             None,
         );
 
-        vec![Fragment::Box(box_fragment.into())]
+        vec![crate::fragment_tree::FragmentAndLogicalRect {fragment: Fragment::Box(box_fragment.into()), logical_rect: content_rect}]
     }
 }

@@ -122,16 +122,14 @@ impl MathOperatorBlock {
         let physical_padding = pbm.padding.to_physical(writing_mode);
         let border = pbm.border.to_physical(writing_mode);
         let margin = pbm.margin.auto_is(Au::zero).to_physical(writing_mode);
-        let mut fragments = result.fragments;
+        let mut fragments = result.fragments.0;
         let mut natural_inline_size = Au::zero();
         for frag in &fragments {
-            if let Some(base) = frag.base() {
-                let rect = base.rect();
-                natural_inline_size = natural_inline_size.max(rect.origin.x + rect.size.width);
-            }
+            let rect = &frag.logical_rect;
+                natural_inline_size = natural_inline_size.max(rect.start_corner.inline + rect.size.inline);
         }
         if natural_inline_size == Au::zero() {
-            natural_inline_size = containing_block.size.inline;
+            natural_inline_size = containing_block.inline_size();
         }
         let natural_baseline = result.baselines.first.unwrap_or(result.content_block_size);
         let (block_size, ascent, descent, baselines) = if self.is_stretchy && target_size.is_some() {
@@ -140,11 +138,8 @@ impl MathOperatorBlock {
             // Center operator vertically inside total_block
             let y_shift = (total_block - result.content_block_size) / 2;
             if y_shift != Au::zero() {
-                let translation = PhysicalVec::new(Au::zero(), y_shift);
                 for frag in &mut fragments {
-                    if let Some(base) = frag.base() {
-                        base.translate_rect(translation.into());
-                    }
+                    frag.logical_rect.start_corner.block += y_shift;
                 }
             }
             let op_baseline = physical_padding.top + target_ascent;
@@ -163,21 +158,18 @@ impl MathOperatorBlock {
             inline: natural_inline_size,
             block: block_size,
         };
-        let physical_size = logical_size.to_physical_size(writing_mode);
-        let content_rect = PhysicalRect::new(PhysicalPoint::zero(), physical_size);
+        let content_rect = crate::geom::LogicalRect {start_corner: LogicalVec2::zero(),size:logical_size};
         let box_fragment = BoxFragment::new(
             self.base.base_fragment_info.clone(),
             self.base.style.clone(),
-            fragments,
-            content_rect,
-            physical_padding,
-            border,
-            margin,
+            crate::fragment_tree::FragmentChildren(fragments),
+            content_rect.size.to_physical_size(writing_mode),
+            crate::fragment_tree::PhysicalBoxSides {padding: physical_padding, border: border, margin: margin},
             None,
         )
         .with_baselines(baselines);
         MathLayoutOutput {
-            fragments: vec![Fragment::Box(box_fragment.into())],
+            fragments: vec![crate::fragment_tree::FragmentAndLogicalRect {fragment: Fragment::Box(box_fragment.into()), logical_rect: content_rect}],
             inline_size: natural_inline_size + physical_padding.left + physical_padding.right,
             block_size: block_size + physical_padding.top + physical_padding.bottom,
             ascent,

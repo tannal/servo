@@ -709,7 +709,7 @@ impl TraversalState {
             } else {
                 self.containing_element_tag
             },
-            is_inside_math: self.is_inside_math || style.get_box().display.inside() == stylo::DisplayInside::Math,
+            is_inside_math: self.is_inside_math,
         }
     }
 

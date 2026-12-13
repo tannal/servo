@@ -399,17 +399,11 @@ impl MathFractionBlock {
             .inline_content_sizes(layout_context, &constraint_space);
 
         let numerator_cb = ContainingBlock {
-            size: ContainingBlockSize {
-                inline: numerator_sizes.sizes.max_content,
-                block: containing_block.size.block,
-            },
+            size: ContainingBlockSize::new(numerator_sizes.sizes.max_content, containing_block.block_size()),
             style: containing_block.style,
         };
         let denominator_cb = ContainingBlock {
-            size: ContainingBlockSize {
-                inline: denominator_sizes.sizes.max_content,
-                block: containing_block.size.block,
-            },
+            size: ContainingBlockSize::new(denominator_sizes.sizes.max_content, containing_block.block_size()),
             style: containing_block.style,
         };
 
@@ -435,7 +429,7 @@ impl MathFractionBlock {
             + physical_border.bottom;
 
         let available_inline_size =
-            (containing_block.size.inline - padding_border_inline).max(Au::zero());
+            (containing_block.inline_size() - padding_border_inline).max(Au::zero());
         let children_width = numerator_output
             .inline_size
             .max(denominator_output.inline_size);
@@ -443,7 +437,7 @@ impl MathFractionBlock {
         let content_width = box_sizes.content_box_sizes.inline.resolve(
             LogicalAxis::Inline,
             Size::FitContent,
-            || containing_block.size.inline,
+            || containing_block.inline_size(),
             Some(available_inline_size),
             || children_width.into(),
             false,
@@ -569,7 +563,7 @@ impl MathFractionBlock {
                 block: content_block,
             },
         }
-        .as_physical(Some(containing_block));
+        ;
 
         let fraction_baseline = physical_padding.top + physical_border.top + fraction_ascent;
         let baselines = Baselines {
@@ -580,20 +574,18 @@ impl MathFractionBlock {
         let box_fragment = BoxFragment::new(
             self.base().base_fragment_info.clone(),
             style.clone(),
-            children,
-            content_rect,
-            physical_padding,
-            physical_border,
-            pbm.margin.auto_is(Au::zero).to_physical(writing_mode),
+            crate::fragment_tree::FragmentChildren(children),
+            content_rect.size.to_physical_size(writing_mode),
+            crate::fragment_tree::PhysicalBoxSides {padding: physical_padding, border: physical_border, margin: pbm.margin.auto_is(Au::zero).to_physical(writing_mode)},
             None,
         )
         .with_baselines(baselines);
 
         MathLayoutOutput {
-            fragments: vec![Fragment::Math(Arc::new(MathFragment {
+            fragments: vec![crate::fragment_tree::FragmentAndLogicalRect {fragment: Fragment::Math(Arc::new(MathFragment {
                 box_fragment: box_fragment.into(),
                 kind: MathFragmentKind::Fraction { bar_rect },
-            }))],
+            })), logical_rect: content_rect}],
             inline_size: content_width + padding_border_inline,
             block_size: content_block + padding_border_block,
             ascent: fraction_baseline,

@@ -25,7 +25,7 @@ use malloc_size_of_derive::MallocSizeOf;
 use script::layout_dom::ServoLayoutNode;
 use servo_arc::Arc as ServoArc;
 use style::context::SharedStyleContext;
-use style::logical_geometry::Direction;
+
 use style::properties::ComputedValues;
 use style::properties::style_structs::Font;
 use style::values::computed::MathStyle;
@@ -161,7 +161,7 @@ impl<'a, 'dom> TraversalHandler<'dom> for MathTraversalBuilder<'a, 'dom> {
 /// Typographic layout result returned by all MathML layout boxes.
 /// Eliminates the need to inspect or measure fragments after layout.
 pub(crate) struct MathLayoutOutput {
-    pub fragments: Vec<Fragment>,
+    pub fragments: Vec<crate::fragment_tree::FragmentAndLogicalRect>,
     pub inline_size: Au,
     pub block_size: Au,
     pub ascent: Au,
@@ -241,12 +241,10 @@ pub(crate) fn math_axis_height(font: &FontRef) -> Au {
     }
 }
 /// Helper to translate a slice of fragments by a 2D offset.
-pub(crate) fn translate_fragments(fragments: &mut [Fragment], offset_x: Au, offset_y: Au) {
-    let translation = PhysicalVec::new(offset_x, offset_y);
+pub(crate) fn translate_fragments(fragments: &mut [crate::fragment_tree::FragmentAndLogicalRect], offset_x: Au, offset_y: Au) {
     for fragment in fragments {
-        if let Some(base) = fragment.base() {
-            base.translate_rect(translation.into());
-        }
+        fragment.logical_rect.start_corner.inline += offset_x;
+        fragment.logical_rect.start_corner.block += offset_y;
     }
 }
 
@@ -327,7 +325,7 @@ impl MathContainer {
             last: Some(output.ascent),
         };
         IndependentFormattingContextLayoutResult {
-            fragments: output.fragments,
+            fragments: crate::fragment_tree::FragmentChildren(output.fragments),
             content_block_size: output.block_size,
             content_inline_size_for_table: None,
             baselines,
@@ -489,12 +487,10 @@ impl MathLevelBox {
                 let mut inline_size = Au::zero();
                 let mut ascent = Au::zero();
                 for f in &fragments {
-                    if let Some(base) = f.base() {
-                        let rect = base.rect();
-                        inline_size = inline_size.max(rect.origin.x + rect.size.width);
-                        block_size = block_size.max(rect.size.height);
-                    }
-                    if let Fragment::Box(box_frag) = f {
+                    let rect = &f.logical_rect;
+                    inline_size = inline_size.max(rect.start_corner.inline + rect.size.inline);
+                    block_size = block_size.max(rect.size.block);
+                    if let Fragment::Box(box_frag) = &f.fragment {
                         if let Some(first_baseline) = box_frag.baselines(writing_mode).first {
                             ascent = ascent.max(first_baseline);
                         }
@@ -517,7 +513,7 @@ impl MathLevelBox {
         self.with_base(|base| {
             base.clear_fragments();
             for fragment in &output.fragments {
-                base.add_fragment(fragment.clone());
+                base.add_fragment(fragment.fragment.clone());
             }
         });
 

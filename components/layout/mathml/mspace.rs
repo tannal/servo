@@ -181,7 +181,7 @@ impl MathSpaceBlock {
         let width = self
             .width
             .as_ref()
-            .map(|lp| lp.to_used_value(containing_block.size.inline))
+            .map(|lp| lp.to_used_value(containing_block.inline_size()))
             .unwrap_or(Au::zero())
             .max(Au::zero());
         // For height and depth: percentage basis is 0 per MathML Core §3.2.3
@@ -218,7 +218,7 @@ impl MathSpaceBlock {
                 block: height + depth,
             },
         }
-        .as_physical(Some(containing_block));
+        ;
         // Baseline: distance from box top (including border and padding) to baseline
         let baseline = physical_padding.top + physical_border.top + height;
         let baselines = Baselines {
@@ -228,16 +228,14 @@ impl MathSpaceBlock {
         let box_fragment = BoxFragment::new(
             self.base.base_fragment_info.clone(),
             self.base.style.clone(),
-            Vec::new(), // mspace has no child fragments
-            content_rect,
-            physical_padding,
-            physical_border,
-            pbm.margin.auto_is(Au::zero).to_physical(writing_mode),
+            crate::fragment_tree::FragmentChildren(Vec::new()),
+            content_rect.size.to_physical_size(writing_mode),
+            crate::fragment_tree::PhysicalBoxSides {padding: physical_padding, border: physical_border, margin: pbm.margin.auto_is(Au::zero).to_physical(writing_mode)},
             None,
         )
         .with_baselines(baselines);
         MathLayoutOutput {
-            fragments: vec![Fragment::Box(Arc::new(box_fragment))],
+            fragments: vec![crate::fragment_tree::FragmentAndLogicalRect {fragment: Fragment::Box(Arc::new(box_fragment)), logical_rect: content_rect}],
             inline_size: total_inline,
             block_size: total_block,
             ascent: baseline,

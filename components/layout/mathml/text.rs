@@ -14,7 +14,7 @@ use servo_base::text::Utf32CodeUnits;
 use style::Zero;
 use style::context::SharedStyleContext;
 use style::dom::NodeInfo;
-use style::logical_geometry::{Direction, LogicalAxis};
+use style::logical_geometry::LogicalAxis;
 use style::properties::ComputedValues;
 use web_atoms::{local_name, ns};
 
@@ -65,6 +65,7 @@ impl MathTextBlock {
             Au::zero,
             None,
             false,
+            || None,
         );
 
         let result = self.formatting_context.layout(
@@ -79,17 +80,15 @@ impl MathTextBlock {
         let ascent = result.baselines.first.unwrap_or(result.content_block_size);
         let descent = result.content_block_size - ascent;
         let mut inline_size = Au::zero();
-        for frag in &result.fragments {
-            if let Some(base) = frag.base() {
-                let rect = base.rect();
-                inline_size = inline_size.max(rect.origin.x + rect.size.width);
-            }
+        for frag in &result.fragments.0 {
+            let rect = &frag.logical_rect;
+                inline_size = inline_size.max(rect.start_corner.inline + rect.size.inline);
         }
         if inline_size.is_zero() {
-            inline_size = containing_block.size.inline;
+            inline_size = containing_block.inline_size();
         }
         MathLayoutOutput {
-            fragments: result.fragments,
+            fragments: result.fragments.0,
             inline_size,
             block_size: result.content_block_size,
             ascent,

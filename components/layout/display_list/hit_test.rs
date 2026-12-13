@@ -409,7 +409,7 @@ fn cursor(style: &ComputedValues, auto_cursor: CursorKind) -> Cursor {
     match cursor {
         CursorKind::Auto => unreachable!("Should be resolved above"),
         CursorKind::None => Cursor::None,
-        CursorKind::Default => CursorKind::Default,
+        CursorKind::Default => Cursor::Default,
         CursorKind::Pointer => Cursor::Pointer,
         CursorKind::ContextMenu => Cursor::ContextMenu,
         CursorKind::Help => Cursor::Help,
