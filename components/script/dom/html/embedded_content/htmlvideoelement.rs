@@ -689,6 +689,7 @@ impl LayoutDom<'_, HTMLVideoElement> {
             .image_key
             .get()
             .map(|image_key| MediaFrame {
+                load_time: None,
                 image_key,
                 width: video.frame_width.get() as i32,
                 height: video.frame_height.get() as i32,
