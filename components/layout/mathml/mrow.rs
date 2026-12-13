@@ -114,7 +114,7 @@ impl MathRowBlock {
                 let constraint_space = ConstraintSpace::new(SizeConstraint::default(), style, None);
                 let content_sizes = child.inline_content_sizes(layout_context, &constraint_space);
                 let child_containing_block = ContainingBlock {
-                    size: ContainingBlockSize::new(content_sizes.sizes.max_content, containing_block.block_size()),
+                    size: ContainingBlockSize::new(content_sizes.sizes.max_content, containing_block.maybe_quirky_block_size()),
                     style: containing_block.style,
                 };
                 let out = child.layout(
@@ -153,7 +153,7 @@ impl MathRowBlock {
                 let constraint_space = ConstraintSpace::new(SizeConstraint::default(), style, None);
                 let content_sizes = child.inline_content_sizes(layout_context, &constraint_space);
                 let child_containing_block = ContainingBlock {
-                    size: ContainingBlockSize::new(content_sizes.sizes.max_content, containing_block.block_size()),
+                    size: ContainingBlockSize::new(content_sizes.sizes.max_content, containing_block.maybe_quirky_block_size()),
                     style: containing_block.style,
                 };
                 let out = child.layout(

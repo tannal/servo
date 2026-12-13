@@ -399,11 +399,11 @@ impl MathFractionBlock {
             .inline_content_sizes(layout_context, &constraint_space);
 
         let numerator_cb = ContainingBlock {
-            size: ContainingBlockSize::new(numerator_sizes.sizes.max_content, containing_block.block_size()),
+            size: ContainingBlockSize::new(numerator_sizes.sizes.max_content, containing_block.maybe_quirky_block_size()),
             style: containing_block.style,
         };
         let denominator_cb = ContainingBlock {
-            size: ContainingBlockSize::new(denominator_sizes.sizes.max_content, containing_block.block_size()),
+            size: ContainingBlockSize::new(denominator_sizes.sizes.max_content, containing_block.maybe_quirky_block_size()),
             style: containing_block.style,
         };
 
