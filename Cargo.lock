@@ -8710,6 +8710,7 @@ name = "servo-fuzz"
 version = "0.0.0"
 dependencies = [
  "dpi",
+ "html5ever",
  "libfuzzer-sys",
  "servo",
  "servo-default-resources",
