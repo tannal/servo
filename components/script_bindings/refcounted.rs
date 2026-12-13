@@ -41,19 +41,23 @@ use crate::root::DomRoot;
 use crate::trace::trace_reflector;
 use crate::{DomObject, Reflector};
 
-/// A pointer to a Rust DOM object that needs to be destroyed.
+/// A pointer to a Rust DOM object that needs to be destroyed, along with its
+/// static Rust type name for GC root attribution and heap graph diagnostics.
 #[derive(MallocSizeOf)]
-struct TrustedReference(
-    #[ignore_malloc_size_of = "This is a shared reference."] *const libc::c_void,
-);
+struct TrustedReference {
+    #[ignore_malloc_size_of = "This is a shared reference."]
+    ptr: *const libc::c_void,
+    #[ignore_malloc_size_of = "Static type name string."]
+    type_name: &'static str,
+}
 unsafe impl Send for TrustedReference {}
 
 impl TrustedReference {
-    /// Creates a new TrustedReference from a pointer to a value that impements DOMObject.
+    /// Creates a new TrustedReference from a pointer to a value that implements DOMObject.
     /// This is not enforced by the type system to reduce duplicated generic code,
     /// which is acceptable since this method is internal to this module.
-    unsafe fn new(ptr: *const libc::c_void) -> TrustedReference {
-        TrustedReference(ptr)
+    unsafe fn new(ptr: *const libc::c_void, type_name: &'static str) -> TrustedReference {
+        TrustedReference { ptr, type_name }
     }
 }
 
@@ -88,14 +92,16 @@ impl<T: DomObject> Trusted<T> {
     pub fn new(ptr: &T) -> Trusted<T> {
         fn add_live_reference(
             ptr: *const libc::c_void,
+            type_name: &'static str,
         ) -> (Arc<TrustedReference>, *const LiveDOMReferences) {
             LIVE_DOM_REFERENCES.with(|live_references| {
-                let refcount = unsafe { live_references.addref(ptr) };
+                let refcount = unsafe { live_references.addref(ptr, type_name) };
                 (refcount, live_references as *const _)
             })
         }
 
-        let (refcount, owner_thread) = add_live_reference(ptr as *const T as *const _);
+        let (refcount, owner_thread) =
+            add_live_reference(ptr as *const T as *const _, std::any::type_name::<T>());
         Trusted {
             refcount,
             owner_thread,
@@ -113,7 +119,7 @@ impl<T: DomObject> Trusted<T> {
             );
         }
         validate(self.owner_thread);
-        unsafe { DomRoot::from_ref(&*(self.refcount.0 as *const T)) }
+        unsafe { DomRoot::from_ref(&*(self.refcount.ptr as *const T)) }
     }
 }
 
@@ -134,16 +140,20 @@ pub struct LiveDOMReferences {
     reflectable_table: RefCell<FxHashMap<*const libc::c_void, Weak<TrustedReference>>>,
 }
 
-/// Trace all the references that are in Trusted and liive.
+/// Trace all the references that are in Trusted and live.
 /// # Safety
 /// tracer must point to a valid, non-null JS tracer.
 pub unsafe fn trace_live_domreferences(tracer: *mut JSTracer) {
     LIVE_DOM_REFERENCES.with(|live_references| {
         let mut table = live_references.reflectable_table.borrow_mut();
         remove_nulls(&mut table);
-        for obj in table.keys() {
+        for (obj, weak_ref) in table.iter() {
+            let label = weak_ref
+                .upgrade()
+                .map(|r| r.type_name)
+                .unwrap_or("refcounted");
             unsafe {
-                trace_reflector(tracer, "refcounted", &*(*obj as *const Reflector));
+                trace_reflector(tracer, label, &*(*obj as *const Reflector));
             }
         }
     })
@@ -169,11 +179,50 @@ impl LiveDOMReferences {
         })
     }
 
+    /// Returns `(reflector_ptr, type_name, strong_ref_count)` for every live
+    /// `Trusted<T>` root on the current script/worker thread.
+    pub fn live_entries() -> Vec<(*const Reflector, &'static str, usize)> {
+        LIVE_DOM_REFERENCES.with(|live_references| {
+            live_references
+                .reflectable_table
+                .borrow()
+                .iter()
+                .filter_map(|(ptr, weak)| {
+                    let strong = weak.upgrade()?;
+                    // Subtract 1 to exclude the temporary `strong` Arc we just upgraded.
+                    let count = Arc::strong_count(&strong).saturating_sub(1);
+                    Some((*ptr as *const Reflector, strong.type_name, count))
+                })
+                .collect()
+        })
+    }
+
+    /// Returns `(type_name, unique_object_count, total_ref_count)` aggregated by
+    /// Rust DOM type name, sorted descending by unique object count.
+    pub fn live_summary() -> Vec<(&'static str, usize, usize)> {
+        let mut by_type: FxHashMap<&'static str, (usize, usize)> = FxHashMap::default();
+        for (_, type_name, ref_count) in Self::live_entries() {
+            let entry = by_type.entry(type_name).or_insert((0, 0));
+            entry.0 += 1;
+            entry.1 += ref_count;
+        }
+        let mut summary: Vec<_> = by_type
+            .into_iter()
+            .map(|(ty, (objs, refs))| (ty, objs, refs))
+            .collect();
+        summary.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| b.2.cmp(&a.2)));
+        summary
+    }
+
     /// ptr must be a pointer to a type that implements DOMObject.
     /// This is not enforced by the type system to reduce duplicated generic code,
     /// which is acceptable since this method is internal to this module.
     #[expect(clippy::arc_with_non_send_sync)]
-    unsafe fn addref(&self, ptr: *const libc::c_void) -> Arc<TrustedReference> {
+    unsafe fn addref(
+        &self,
+        ptr: *const libc::c_void,
+        type_name: &'static str,
+    ) -> Arc<TrustedReference> {
         let mut table = self.reflectable_table.borrow_mut();
         let capacity = table.capacity();
         let len = table.len();
@@ -186,13 +235,13 @@ impl LiveDOMReferences {
             Occupied(mut entry) => match entry.get().upgrade() {
                 Some(refcount) => refcount,
                 None => {
-                    let refcount = Arc::new(unsafe { TrustedReference::new(ptr) });
+                    let refcount = Arc::new(unsafe { TrustedReference::new(ptr, type_name) });
                     entry.insert(Arc::downgrade(&refcount));
                     refcount
                 },
             },
             Vacant(entry) => {
-                let refcount = Arc::new(unsafe { TrustedReference::new(ptr) });
+                let refcount = Arc::new(unsafe { TrustedReference::new(ptr, type_name) });
                 entry.insert(Arc::downgrade(&refcount));
                 refcount
             },

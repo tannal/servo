@@ -339,6 +339,69 @@ pub struct TimelineMemoryMeasurement {
     pub non_js_milliseconds: f64,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, MallocSizeOf, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum HeapNodeKind {
+    GcRoot,
+    Global,
+    ZombieGlobal,
+    DomObject,
+    DetachedDomObject,
+    JsObject,
+    Other,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, MallocSizeOf, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RetainingPathStep {
+    pub node_label: String,
+    pub node_kind: HeapNodeKind,
+    pub edge_label: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, MallocSizeOf, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RetainingPath {
+    pub target_label: String,
+    pub target_kind: HeapNodeKind,
+    pub steps: Vec<RetainingPathStep>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, MallocSizeOf, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrustedRootBucket {
+    pub type_name: String,
+    pub object_count: u64,
+    pub ref_count: u64,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, MallocSizeOf, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GlobalHeapSummary {
+    pub url: String,
+    pub is_zombie: bool,
+    pub detached_dom_objects: u64,
+    pub detached_dom_bytes: u64,
+    /// `(interface_name, object_count, bytes)` sorted descending by bytes.
+    pub top_interfaces: Vec<(String, u64, u64)>,
+}
+
+/// Structured reference-graph diagnostic report designed for both engine
+/// developers (Perfetto/MCP) and web developers (DevTools Memory panel).
+#[derive(Clone, Debug, Default, Deserialize, MallocSizeOf, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HeapDiagnosticReport {
+    pub js_gc_bytes: u64,
+    pub trusted_roots: Vec<TrustedRootBucket>,
+    pub globals: Vec<GlobalHeapSummary>,
+    pub retaining_paths: Vec<RetainingPath>,
+    pub node_count: u64,
+    pub edge_count: u64,
+    /// Whether SpiderMonkey internal JS-to-JS object edges were included
+    /// (true once mozjs exposes `JS::ubi::ShortestPaths` / `CallbackTracer`).
+    pub has_js_internal_edges: bool,
+}
+
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NodeStyle {
@@ -471,6 +534,9 @@ pub enum DevtoolScriptControlMsg {
     DropTimelineMarkers(PipelineId, Vec<TimelineMarkerType>),
     /// Request a real-time memory measurement for the given pipeline.
     GetMemoryMeasurement(PipelineId, GenericSender<Option<TimelineMemoryMeasurement>>),
+    /// Request a heap reference-graph diagnostic report (roots, zombie globals,
+    /// detached DOM summary, and shortest retaining paths).
+    GetHeapDiagnostic(PipelineId, GenericSender<Option<HeapDiagnosticReport>>),
     /// Request a callback directed at the given actor name from the next animation frame
     /// executed in the given pipeline.
     RequestAnimationFrame(PipelineId, String),

@@ -2,13 +2,16 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use devtools_traits::DevtoolScriptControlMsg;
+use devtools_traits::{DevtoolScriptControlMsg, HeapDiagnosticReport};
 use malloc_size_of_derive::MallocSizeOf;
 use serde::Serialize;
+use serde_json::{Map, Value};
 use servo_base::generic_channel::{self, GenericSender};
 use servo_base::id::PipelineId;
 
-use crate::actor::{Actor, ActorRegistry, new_actor_name};
+use crate::StreamId;
+use crate::actor::{Actor, ActorError, ActorRegistry, new_actor_name};
+use crate::protocol::ClientRequest;
 
 #[derive(Default, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -25,6 +28,20 @@ pub(crate) struct TimelineMemoryReply {
     non_js_milliseconds: f64,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct HeapDiagnosticReply {
+    from: String,
+    diagnostic: HeapDiagnosticReport,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MeasureReply {
+    from: String,
+    measurement: TimelineMemoryReply,
+}
+
 #[derive(MallocSizeOf)]
 pub(crate) struct MemoryActor {
     name: String,
@@ -35,6 +52,34 @@ pub(crate) struct MemoryActor {
 impl Actor for MemoryActor {
     fn name(&self) -> &str {
         &self.name
+    }
+
+    fn handle_message(
+        &self,
+        request: ClientRequest,
+        _registry: &ActorRegistry,
+        msg_type: &str,
+        _msg: &Map<String, Value>,
+        _id: StreamId,
+    ) -> Result<(), ActorError> {
+        match msg_type {
+            "measure" => {
+                let reply = MeasureReply {
+                    from: self.name().into(),
+                    measurement: self.measure(),
+                };
+                request.reply_final(&reply)?
+            },
+            "takeHeapDiagnostic" => {
+                let reply = HeapDiagnosticReply {
+                    from: self.name().into(),
+                    diagnostic: self.take_heap_diagnostic(),
+                };
+                request.reply_final(&reply)?
+            },
+            _ => return Err(ActorError::UnrecognizedPacketType),
+        }
+        Ok(())
     }
 }
 
@@ -56,6 +101,23 @@ impl MemoryActor {
         actor_name
     }
 
+    pub fn take_heap_diagnostic(&self) -> HeapDiagnosticReport {
+        let Some((tx, rx)) = generic_channel::channel() else {
+            return HeapDiagnosticReport::default();
+        };
+        if self
+            .script_sender
+            .send(DevtoolScriptControlMsg::GetHeapDiagnostic(
+                self.pipeline_id,
+                tx,
+            ))
+            .is_err()
+        {
+            return HeapDiagnosticReport::default();
+        }
+        rx.recv().ok().flatten().unwrap_or_default()
+    }
+
     pub fn measure(&self) -> TimelineMemoryReply {
         let Some((tx, rx)) = generic_channel::channel() else {
             return TimelineMemoryReply::default();
@@ -75,8 +137,8 @@ impl MemoryActor {
         };
 
         TimelineMemoryReply {
-            // Fine-grained JS object/string breakdown will be populated in Phase 2
-            // when SpiderMonkey JS::CollectRuntimeStats is exposed through mozjs.
+            // Fine-grained JS object/string breakdown will be populated when
+            // SpiderMonkey JS::CollectRuntimeStats is wired in.
             js_object_size: 0,
             js_string_size: 0,
             js_other_size: measurement.js_gc_bytes,

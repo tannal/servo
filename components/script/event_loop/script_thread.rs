@@ -2284,6 +2284,9 @@ impl ScriptThread {
             DevtoolScriptControlMsg::GetMemoryMeasurement(id, reply) => {
                 devtools::handle_get_memory_measurement(cx, &documents, id, reply)
             },
+            DevtoolScriptControlMsg::GetHeapDiagnostic(_id, reply) => {
+                devtools::handle_get_heap_diagnostic(cx, &documents, reply)
+            },
             DevtoolScriptControlMsg::RequestAnimationFrame(id, name) => {
                 devtools::handle_request_animation_frame(&documents, id, name)
             },

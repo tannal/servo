@@ -230,6 +230,15 @@ pub(crate) fn handle_get_memory_measurement(
     }));
 }
 
+pub(crate) fn handle_get_heap_diagnostic(
+    cx: &mut JSContext,
+    documents: &DocumentCollection,
+    reply: GenericSender<Option<devtools_traits::HeapDiagnosticReport>>,
+) {
+    let report = crate::runtime::heap_graph::collect_heap_diagnostic(cx, documents);
+    let _ = reply.send(Some(report));
+}
+
 pub(crate) fn handle_request_animation_frame(
     documents: &DocumentCollection,
     id: PipelineId,

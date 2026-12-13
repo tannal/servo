@@ -918,26 +918,26 @@ fn in_range<T: PartialOrd + Copy>(val: T, min: T, max: T) -> Option<T> {
 thread_local!(static MALLOC_SIZE_OF_OPS: Cell<*mut MallocSizeOfOps> = const { Cell::new(ptr::null_mut()) });
 
 #[derive(Default)]
-struct InterfaceSizeData {
+pub(crate) struct InterfaceSizeData {
     /// How many live instances of this interface exist.
-    count: usize,
+    pub(crate) count: usize,
     /// The total number of bytes allocated for instances of this interface.
-    bytes: usize,
+    pub(crate) bytes: usize,
 }
 
-struct GlobalSizeData {
+pub(crate) struct GlobalSizeData {
     /// The URL associated with this global.
-    url: ServoUrl,
+    pub(crate) url: ServoUrl,
     /// A map of WebIDL interface names to size information.
-    interface_sizes: HashMap<&'static str, InterfaceSizeData>,
+    pub(crate) interface_sizes: HashMap<&'static str, InterfaceSizeData>,
     /// Is this global considered dead?
-    is_zombie: bool,
+    pub(crate) is_zombie: bool,
 }
 
 #[derive(Default)]
 /// A map of globals to size information for those globals.
 /// The key is the global's JS reflector pointer as an integer.
-pub(crate) struct PerGlobalInterfaceSizes(HashMap<usize, GlobalSizeData>);
+pub(crate) struct PerGlobalInterfaceSizes(pub(crate) HashMap<usize, GlobalSizeData>);
 
 thread_local!(
     static DOM_OBJECT_SIZES: LazyCell<RefCell<PerGlobalInterfaceSizes>> = const {
@@ -1367,6 +1367,42 @@ pub(crate) fn get_reports(
         stats.nonHeap,
     );
     reports
+}
+
+/// Collect per-global out-of-tree (detached) DOM object counts and sizes along with
+/// zombie-global status, keyed by the global JSObject pointer address.
+#[expect(unsafe_code)]
+pub(crate) fn collect_out_of_tree_dom_sizes(
+    cx: &mut JSContext,
+    ops: &mut MallocSizeOfOps,
+    already_computed_objects: HashSet<*const JSObject>,
+) -> HashMap<usize, GlobalSizeData> {
+    MALLOC_SIZE_OF_OPS.with(|ops_tls| ops_tls.set(ops));
+    ALREADY_COMPUTED_OBJECTS.with(|objects| {
+        *objects.borrow_mut() = already_computed_objects;
+    });
+
+    let ok = unsafe {
+        let mut stats = ::std::mem::zeroed();
+        CollectServoSizes(cx, &mut stats, Some(get_size))
+    };
+
+    MALLOC_SIZE_OF_OPS.with(|ops| ops.set(ptr::null_mut()));
+    ALREADY_COMPUTED_OBJECTS.with(|objects| {
+        let mut objects = objects.borrow_mut();
+        objects.clear();
+        objects.shrink_to_fit();
+    });
+
+    DOM_OBJECT_SIZES.with(|sizes| {
+        let mut sizes = sizes.borrow_mut();
+        if ok {
+            std::mem::take(&mut sizes.0)
+        } else {
+            sizes.0.clear();
+            HashMap::new()
+        }
+    })
 }
 
 pub(crate) struct StreamConsumer(*mut JSStreamConsumer);
