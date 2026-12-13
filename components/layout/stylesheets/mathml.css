@@ -19,7 +19,7 @@ math {
   font-size: inherit;
   font-style: normal;
   font-weight: normal;
-  display: inline math;
+  display: inline-block;
   math-shift: normal;
   math-style: compact;
   math-depth: 0;
@@ -27,12 +27,12 @@ math {
 }
 
 math[display="block" i] {
-  display: block math;
+  display: block;
   math-style: normal;
 }
 
 math[display="inline" i] {
-  display: inline math;
+  display: inline-block;
   math-style: compact;
 }
 
