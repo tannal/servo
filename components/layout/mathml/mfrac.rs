@@ -110,7 +110,7 @@ impl FractionMetrics {
             .map(|font| {
                 // Initialize lazy metrics rather than depending on whether some
                 // earlier operation happened to populate the font's cache.
-                let metrics = font.metrics();
+                let metrics = font.horizontal_metrics();
                 (metrics.x_height / 2, metrics.underline_size.max(Au::zero()))
             })
             .unwrap_or((Au::zero(), Au::zero()));

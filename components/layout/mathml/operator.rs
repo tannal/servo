@@ -204,7 +204,7 @@ impl MathOperatorBlock {
                         .map(|font| {
                             font.math_constants(false)
                                 .map(|constants| constants.axis_height)
-                                .unwrap_or_else(|| font.metrics().x_height / 2)
+                                .unwrap_or_else(|| font.horizontal_metrics().x_height / 2)
                         })
                         .unwrap_or(Au::zero());
                     let half_height = (ascent - axis).max(descent + axis);
