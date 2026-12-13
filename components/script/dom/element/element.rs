@@ -5389,7 +5389,7 @@ impl VirtualMethods for Element {
             local_name!("class") => {
                 if pref!(dom_wasm_tailwindcss_enabled) {
                     if let AttributeMutation::Set(_) = mutation {
-                        doc.note_tailwind_classes(attr.value().as_tokens());
+                        node.owner_document_unrooted(cx.no_gc()).note_tailwind_classes(attr.value().as_tokens());
                     }
                 }
             },
