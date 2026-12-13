@@ -81,6 +81,19 @@ impl DisplayGeneratingBox {
         info: &NodeAndStyleInfo,
     ) -> Self {
         if matches!(contents, Contents::NonReplaced(_)) {
+            if servo_config::pref!(mathml_core_enabled) &&
+                let DisplayGeneratingBox::OutsideInside {
+                    outside,
+                    inside: DisplayInside::Flow { .. } | DisplayInside::FlowRoot { .. },
+            } = self
+                && layout_api::LayoutNode::as_element(&info.node)
+                    .is_some_and(|el| layout_api::LayoutElement::is_mathml_element(&el))
+            {
+                return DisplayGeneratingBox::OutsideInside {
+                    outside: *outside,
+                    inside: DisplayInside::Math,
+                };
+            }
             return *self;
         }
         // The spec quotes below only mention replaced elements, but browsers agree
@@ -1519,10 +1532,6 @@ impl From<stylo::Display> for Display {
             },
             stylo::DisplayInside::FlowRoot => DisplayInside::FlowRoot {
                 is_list_item: packed.is_list_item(),
-            },
-
-            stylo::DisplayInside::Math => DisplayInside::Math {
-
             },
             stylo::DisplayInside::Flex => DisplayInside::Flex,
             stylo::DisplayInside::Grid => DisplayInside::Grid,
