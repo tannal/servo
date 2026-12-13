@@ -139,8 +139,6 @@ struct WasmBoxTraversalBuilder<'a, 'dom> {
 }
 
 impl<'a, 'dom> TraversalHandler<'dom> for WasmBoxTraversalBuilder<'a, 'dom> {
-    fn enter_display_contents(&mut self, _: crate::flow::inline::SharedInlineStyles) {}
-    fn leave_display_contents(&mut self) {}
     fn handle_element(
         &mut self,
         info: &NodeAndStyleInfo<'dom>,
@@ -348,7 +346,7 @@ impl WasmContainer {
                 .inline_content_sizes(layout_context, &constraint_space);
 
             let child_containing_block = ContainingBlock {
-                size: ContainingBlockSize::new(content_sizes.sizes.max_content, containing_block.block_size()),
+                size: ContainingBlockSize::new(content_sizes.sizes.max_content, containing_block.maybe_quirky_block_size()),
                 style: containing_block.style,
             };
 
@@ -382,6 +380,12 @@ impl WasmContainer {
                 descent,
             });
 
+            child.borrow().with_base(|base| {
+                base.clear_fragments();
+                for item in &child_layout.fragments.0 {
+                    base.add_fragment(item.fragment.clone());
+                }
+            });
             child_outputs.push(child_layout.fragments.0);
         }
 
