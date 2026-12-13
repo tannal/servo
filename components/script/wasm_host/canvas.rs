@@ -160,7 +160,7 @@ impl HostContext2d for WasmHostState {
             let dom_str = DOMString::from(style);
             let cx = unsafe { &mut *self.cx };
             let val = StringOrCanvasGradientOrCanvasPattern::String(dom_str);
-            let _ = ctx.SetStrokeStyle(val);
+            let _ = ctx.SetStrokeStyle(cx, val);
         }
     }
 
@@ -170,7 +170,7 @@ impl HostContext2d for WasmHostState {
             let dom_str = DOMString::from(style);
             let cx = unsafe { &mut *self.cx };
             let val = StringOrCanvasGradientOrCanvasPattern::String(dom_str);
-            let _ = ctx.SetFillStyle(val);
+            let _ = ctx.SetFillStyle(cx, val);
         }
     }
 

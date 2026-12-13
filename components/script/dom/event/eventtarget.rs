@@ -276,7 +276,7 @@ impl CompiledEventListener {
                     let cy = mouse_event.ClientY() as f64;
                     // Directly query the layout engine's border_box from the target Node:
                     let (ox, oy) = if let Some(node) = object.downcast::<Node>() {
-                        let rect = node.border_box().unwrap_or_default();
+                        let rect = node.border_box(cx).unwrap_or_default();
                         (
                             client_x - rect.origin.x.to_f64_px(),
                             cy - rect.origin.y.to_f64_px(),

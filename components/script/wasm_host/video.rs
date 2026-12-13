@@ -100,7 +100,9 @@ pub fn start_wasm_media_clock(document: &Document, is_playing: Arc<AtomicBool>) 
 }
 
 /// Buffer implementation that wraps an in-memory frame decoded by Wasm
+#[derive(MallocSizeOf)]
 struct WasmVideoBuffer {
+    #[conditional_malloc_size_of]
     data: Arc<Vec<u8>>,
 }
 
