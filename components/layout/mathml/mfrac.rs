@@ -471,6 +471,7 @@ impl MathFractionBlock {
             Some(available_inline_size),
             || children_width.into(),
             false,
+            || None,
         );
 
         let is_display_style = style.get_font().math_style == MathStyle::Normal;
