@@ -28,7 +28,7 @@ use crate::dom::WeakLayoutBox;
 use crate::flow::IndependentFloatOrAtomicLayoutResult;
 use crate::formatting_contexts::IndependentFormattingContext;
 use crate::fragment_tree::Fragment;
-use crate::geom::{AuOrAuto, LogicalVec2, ToLogical};
+use crate::geom::{AuOrAuto, LogicalVec2, LogicalSides};
 use crate::layout_box_base::LayoutBoxBase;
 use crate::mathml::{MathBoxMetrics, MathLayoutResult, MathStretchTarget};
 use crate::positioned::{PositioningContext, PositioningContextLength};
@@ -99,21 +99,19 @@ impl MathTextBlock {
             containing_block,
         );
         let writing_mode = containing_block.style.writing_mode;
-        let content_size = fragment.content_rect().size.to_logical(writing_mode);
+        let content_size = fragment.logical_rect.size;
         let size = content_size + pbm_sums.sum();
         let ascent = baselines
             .first
             .map_or(size.block, |baseline| pbm_sums.block_start + baseline);
         // Reuse the atomic layout's resolved decorations, including used auto
         // margins, rather than resolving the CSS box a second time.
-        let padding = fragment.padding.to_logical(writing_mode);
-        let border = fragment.border.to_logical(writing_mode);
+        let padding = LogicalSides::from_physical(&fragment.fragment.padding(), writing_mode);
+        let border = LogicalSides::from_physical(&fragment.fragment.border(), writing_mode);
         let pbm = PaddingBorderMargin {
             padding,
             border,
-            margin: fragment
-                .margin
-                .to_logical(writing_mode)
+            margin: LogicalSides::from_physical(&fragment.fragment.margin(), writing_mode)
                 .map(|value| AuOrAuto::LengthPercentage(*value)),
             padding_border_sums: (padding + border).sum(),
         };
@@ -126,21 +124,13 @@ impl MathTextBlock {
 
         // The math parent places the margin box. BoxFragment stores the content
         // rectangle, and its baselines are relative to that content rectangle.
-        fragment
-            .base
-            .translate_rect(pbm_sums.start_offset().to_physical_size(writing_mode));
-        fragment = fragment.with_baselines(baselines);
-        if fragment
-            .style()
-            .establishes_containing_block_for_absolute_descendants(fragment.base.flags)
-        {
-            child_positioning_context.layout_collected_children(layout_context, &mut fragment);
+        fragment.logical_rect.start_corner += pbm_sums.start_offset();
+        fragment.fragment = fragment.fragment.with_baselines(baselines);
+        if fragment.fragment.style().establishes_containing_block_for_absolute_descendants(fragment.fragment.base.flags) {
+            child_positioning_context.layout_collected_children(layout_context, &mut fragment.fragment);
         }
-        let fragment = Fragment::Box(Arc::new(fragment));
-        child_positioning_context.adjust_static_position_of_hoisted_fragments(
-            &fragment,
-            PositioningContextLength::zero(),
-        );
+        let fragment = crate::fragment_tree::FragmentAndLogicalRect::new(Fragment::Box(Arc::new(fragment.fragment)), fragment.logical_rect);
+        child_positioning_context.adjust_static_position_of_hoisted_fragments(&fragment.logical_rect, writing_mode, PositioningContextLength::zero());
         positioning_context.append(child_positioning_context);
 
         MathLayoutResult {

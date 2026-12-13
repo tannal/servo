@@ -169,16 +169,14 @@ impl MathOperatorBlock {
         let pbm = layout_style
             .content_box_sizes_and_padding_border_margin(&containing_block.into())
             .pbm;
-        let mut fragments = result.fragments;
+        let mut fragments = result.fragments.0;
         let mut natural_inline_size = Au::zero();
         for frag in &fragments {
-            if let Some(base) = frag.base() {
-                let rect = base.rect();
-                natural_inline_size = natural_inline_size.max(rect.origin.x + rect.size.width);
-            }
+            let rect = &frag.logical_rect;
+            natural_inline_size = natural_inline_size.max(rect.start_corner.inline + rect.size.inline);
         }
         if natural_inline_size == Au::zero() {
-            natural_inline_size = containing_block.size.inline;
+            natural_inline_size = containing_block.inline_size();
         }
         let natural_baseline = result.baselines.first.unwrap_or(result.content_block_size);
         let mut metrics = MathBoxMetrics::new(
@@ -216,11 +214,8 @@ impl MathOperatorBlock {
                 let target_height = ascent + descent;
                 if target_height > metrics.size.block {
                     let y_shift = (target_height - metrics.size.block) / 2;
-                    let translation = PhysicalVec::new(Au::zero(), y_shift);
                     for fragment in &mut fragments {
-                        if let Some(base) = fragment.base() {
-                            base.translate_rect(translation.into());
-                        }
+                        fragment.logical_rect.start_corner.block += y_shift;
                     }
                     metrics = MathBoxMetrics::new(natural_inline_size, target_height, ascent);
                 }

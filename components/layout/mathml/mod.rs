@@ -233,12 +233,10 @@ impl<'a, 'dom> TraversalHandler<'dom> for MathTraversalBuilder<'a, 'dom> {
 /// Translate top-level fragment origins in physical coordinates. Descendants
 /// remain relative to their own content origins; returned scalar metrics are not
 /// modified. Callers must convert logical placements before using this helper.
-pub(crate) fn translate_fragments(fragments: &mut [Fragment], offset_x: Au, offset_y: Au) {
-    let translation = PhysicalVec::new(offset_x, offset_y);
+pub(crate) fn translate_fragments(fragments: &mut [crate::fragment_tree::FragmentAndLogicalRect], offset_x: Au, offset_y: Au) {
     for fragment in fragments {
-        if let Some(base) = fragment.base() {
-            base.translate_rect(translation.into());
-        }
+        fragment.logical_rect.start_corner.inline += offset_x;
+        fragment.logical_rect.start_corner.block += offset_y;
     }
 }
 
@@ -339,7 +337,7 @@ impl MathContainer {
             last: Some(output.metrics.ascent()),
         };
         IndependentFormattingContextLayoutResult {
-            fragments: output.fragments,
+            fragments: crate::fragment_tree::FragmentChildren(output.fragments),
             content_block_size: output.metrics.size.block,
             content_inline_size_for_table: None,
             baselines,
@@ -481,10 +479,7 @@ impl MathLevelBox {
             ConstraintSpace::new(crate::sizing::SizeConstraint::default(), parent_style, None);
         let sizes = self.inline_content_sizes(layout_context, &constraint_space);
         let child_containing_block = ContainingBlock {
-            size: crate::ContainingBlockSize {
-                inline: sizes.sizes.max_content,
-                block: containing_block.size.block,
-            },
+            size: crate::containing_block::ContainingBlockSize::new(sizes.sizes.max_content, containing_block.block_size()),
             style: parent_style,
         };
         self.layout(
@@ -621,7 +616,7 @@ impl MathLevelBox {
         self.with_base(|base| {
             base.clear_fragments();
             for fragment in &output.fragments {
-                base.add_fragment(fragment.clone());
+                base.add_fragment(fragment.fragment.clone());
             }
         });
 

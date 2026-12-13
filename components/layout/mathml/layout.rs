@@ -138,7 +138,7 @@ impl MathBoxMetrics {
 /// Paint-only information remains on the ordinary BoxFragment's rare data.
 pub(crate) struct MathLayoutResult {
     /// Accepted fragment subtree; only the caller decides its placement among siblings.
-    pub fragments: Vec<Fragment>,
+    pub fragments: Vec<crate::fragment_tree::FragmentAndLogicalRect>,
     /// Measurements corresponding to the returned subtree, available without walking it.
     pub metrics: MathBoxMetrics,
 }
@@ -160,7 +160,7 @@ impl MathLayoutResult {
         base: &LayoutBoxBase,
         containing_block: &ContainingBlock,
         pbm: &PaddingBorderMargin,
-        children: Vec<Fragment>,
+        children: Vec<crate::fragment_tree::FragmentAndLogicalRect>,
         metrics: MathBoxMetrics,
         paint_info: Option<MathPaintInfo>,
     ) -> Self {
@@ -173,16 +173,17 @@ impl MathLayoutResult {
                 block: insets.block_start,
             },
             size: metrics.size,
-        }
-        .as_physical(Some(containing_block));
+        };
         let fragment = BoxFragment::new(
             base.base_fragment_info.clone(),
             base.style.clone(),
-            children,
-            content_rect,
-            pbm.padding.to_physical(writing_mode),
-            pbm.border.to_physical(writing_mode),
-            margin.to_physical(writing_mode),
+            crate::fragment_tree::FragmentChildren(children),
+            content_rect.size.to_physical_size(writing_mode),
+            crate::fragment_tree::PhysicalBoxSides {
+                padding: pbm.padding.to_physical(writing_mode),
+                border: pbm.border.to_physical(writing_mode),
+                margin: margin.to_physical(writing_mode),
+            },
             None,
         )
         .with_baselines(Baselines {
@@ -191,7 +192,7 @@ impl MathLayoutResult {
         })
         .with_math_paint_info(paint_info);
         Self {
-            fragments: vec![Fragment::Box(fragment.into())],
+            fragments: vec![crate::fragment_tree::FragmentAndLogicalRect::new(Fragment::Box(fragment.into()), content_rect)],
             metrics: metrics.with_padding_border_margin(pbm),
         }
     }

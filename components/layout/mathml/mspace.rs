@@ -221,7 +221,7 @@ impl MathSpaceBlock {
         let width = self
             .width
             .as_ref()
-            .map(|lp| lp.to_used_value(containing_block.size.inline))
+            .map(|lp| lp.to_used_value(containing_block.inline_size()))
             .unwrap_or(Au::zero())
             .max(Au::zero());
         // For height and depth: percentage basis is 0 per MathML Core §3.2.3
