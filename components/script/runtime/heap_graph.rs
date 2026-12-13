@@ -216,13 +216,182 @@ pub(crate) fn diff_census(
 }
 
 const ROOT_LIVE_DOM_REFS: u64 = 1;
+const ROOT_SPIDERMONKEY_JS: u64 = 2;
 const MAX_TOP_INTERFACES_PER_GLOBAL: usize = 10;
 const MAX_RETAINING_PATHS: usize = 20;
 const MAX_RETAINING_PATH_DEPTH: usize = 12;
 
+fn parse_hex_addr(token: &str) -> Option<u64> {
+    let hex = token
+        .strip_prefix("0x")
+        .or_else(|| token.strip_prefix("0X"))?;
+    u64::from_str_radix(hex, 16).ok()
+}
+
+fn classify_dump_heap_node(desc: &str) -> HeapNodeKind {
+    let trimmed = desc.trim();
+    if trimmed.starts_with("Object ") ||
+        trimmed.starts_with("Function") ||
+        trimmed.starts_with("string") ||
+        trimmed.starts_with("script") ||
+        trimmed.starts_with("shape") ||
+        trimmed.starts_with("scope") ||
+        trimmed.starts_with("BigInt") ||
+        trimmed.starts_with("symbol")
+    {
+        HeapNodeKind::JsObject
+    } else {
+        HeapNodeKind::Other
+    }
+}
+
+/// Parses SpiderMonkey's `js::DumpHeap` textual graph format into `HeapGraph`.
+///
+/// Format overview:
+/// - Root section (before `==========`): `<0xADDR> <COLOR> <ROOT_DESC>`
+/// - Cell section (after `==========`):
+///   - Cell line: `<0xADDR> <COLOR> <CELL_DESC>`
+///   - Edge line: `> <0xTARGET> <COLOR> <EDGE_NAME>`
+pub(crate) fn parse_dump_heap_into_graph(dump: &str, graph: &mut HeapGraph) {
+    graph.add_root(ROOT_SPIDERMONKEY_JS, "SpiderMonkey::GCRoots");
+
+    let mut in_cells_section = false;
+    let mut current_cell: Option<u64> = None;
+
+    for raw_line in dump.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if line.starts_with("==========") {
+            in_cells_section = true;
+            current_cell = None;
+            continue;
+        }
+
+        if !in_cells_section {
+            // Root entry: `0xADDR B root-description`
+            let mut parts = line.splitn(3, char::is_whitespace);
+            let Some(addr_str) = parts.next() else {
+                continue;
+            };
+            let Some(addr) = parse_hex_addr(addr_str) else {
+                continue;
+            };
+            let _color = parts.next();
+            let root_desc = parts.next().map(str::trim).unwrap_or("root");
+            graph.add_node(addr, HeapNodeKind::JsObject, format!("Cell(0x{addr:x})"));
+            graph.add_edge(ROOT_SPIDERMONKEY_JS, addr, root_desc);
+            continue;
+        }
+
+        if let Some(rest) = line.strip_prefix('>') {
+            let Some(from) = current_cell else {
+                continue;
+            };
+            let mut parts = rest.trim_start().splitn(3, char::is_whitespace);
+            let Some(target_str) = parts.next() else {
+                continue;
+            };
+            let Some(target) = parse_hex_addr(target_str) else {
+                continue;
+            };
+            let _color = parts.next();
+            let edge_name = parts.next().map(str::trim).unwrap_or("edge");
+            graph.add_node(target, HeapNodeKind::JsObject, format!("Cell(0x{target:x})"));
+            graph.add_edge(from, target, edge_name);
+        } else {
+            let mut parts = line.splitn(3, char::is_whitespace);
+            let Some(addr_str) = parts.next() else {
+                continue;
+            };
+            let Some(addr) = parse_hex_addr(addr_str) else {
+                continue;
+            };
+            let _color = parts.next();
+            let desc = parts.next().map(str::trim).unwrap_or("Cell");
+            let kind = classify_dump_heap_node(desc);
+            // Preserve higher-level DOM / ZombieGlobal labels if already registered,
+            // otherwise upgrade generic placeholder labels with the real SpiderMonkey description.
+            if let Some(existing) = graph.nodes.get_mut(&addr) {
+                if existing.label.starts_with("Cell(0x") {
+                    existing.kind = kind;
+                    existing.label = desc.to_owned();
+                }
+            } else {
+                graph.add_node(addr, kind, desc);
+            }
+            current_cell = Some(addr);
+        }
+    }
+}
+
+/// Dumps SpiderMonkey's internal GC reference graph (roots, cells, and JS-to-JS edges)
+/// directly into an in-memory `FILE*` stream via `open_memstream` and `js::DumpHeap`.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[expect(unsafe_code)]
+fn dump_spidermonkey_heap_into_graph(cx: &mut JSContext, graph: &mut HeapGraph) -> bool {
+    #[repr(i32)]
+    #[expect(dead_code)]
+    enum DumpHeapNurseryBehaviour {
+        CollectNurseryBeforeDump = 0,
+        IgnoreNurseryObjects = 1,
+    }
+
+    unsafe extern "C" {
+        #[link_name = "_ZN2js8DumpHeapEP9JSContextP8_IO_FILENS_24DumpHeapNurseryBehaviourEPFmPKvE"]
+        fn js_dump_heap(
+            cx: *mut js::jsapi::JSContext,
+            fp: *mut libc::FILE,
+            nursery_behaviour: DumpHeapNurseryBehaviour,
+            malloc_size_of: Option<unsafe extern "C" fn(*const std::ffi::c_void) -> usize>,
+        );
+    }
+
+    let mut buf: *mut libc::c_char = std::ptr::null_mut();
+    let mut size: libc::size_t = 0;
+
+    let fp = unsafe { libc::open_memstream(&mut buf, &mut size) };
+    if fp.is_null() {
+        return false;
+    }
+
+    unsafe {
+        js_dump_heap(
+            cx.raw_cx(),
+            fp,
+            DumpHeapNurseryBehaviour::CollectNurseryBeforeDump,
+            None,
+        );
+        libc::fclose(fp);
+    }
+
+    if buf.is_null() {
+        return false;
+    }
+
+    let parsed = {
+        let bytes = unsafe { std::slice::from_raw_parts(buf as *const u8, size) };
+        let text = String::from_utf8_lossy(bytes);
+        parse_dump_heap_into_graph(&text, graph);
+        true
+    };
+
+    unsafe {
+        libc::free(buf as *mut libc::c_void);
+    }
+    parsed
+}
+
+#[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+fn dump_spidermonkey_heap_into_graph(_cx: &mut JSContext, _graph: &mut HeapGraph) -> bool {
+    false
+}
+
 /// Collects a structured heap reference-graph diagnostic report for the current
 /// script thread, combining `LiveDOMReferences` roots, per-global detached DOM
-/// counts, zombie globals, and shortest retaining paths.
+/// counts, zombie globals, SpiderMonkey internal JS-to-JS edges, and shortest
+/// retaining paths.
 #[expect(unsafe_code)]
 pub(crate) fn collect_heap_diagnostic(
     cx: &mut JSContext,
@@ -333,7 +502,10 @@ pub(crate) fn collect_heap_diagnostic(
         }
     }
 
-    // 4. Compute shortest retaining paths to zombie globals (and any other leak targets).
+    // 4. Ingest full SpiderMonkey internal JS-to-JS reference edges where supported.
+    let has_js_internal_edges = dump_spidermonkey_heap_into_graph(cx, &mut graph);
+
+    // 5. Compute shortest retaining paths to zombie globals (and any other leak targets).
     let retaining_paths =
         graph.shortest_paths_to_targets(&leak_targets, MAX_RETAINING_PATHS, MAX_RETAINING_PATH_DEPTH);
 
@@ -345,7 +517,8 @@ pub(crate) fn collect_heap_diagnostic(
         zombie_globals = zombie_global_count,
         detached_dom_objects = total_detached_dom_objects,
         trusted_root_types = trusted_roots.len() as u64,
-        retaining_paths = retaining_paths.len() as u64
+        retaining_paths = retaining_paths.len() as u64,
+        has_js_internal_edges = has_js_internal_edges
     );
     profile_traits::counter_event!(
         "heap.zombie_globals",
@@ -367,7 +540,7 @@ pub(crate) fn collect_heap_diagnostic(
         retaining_paths,
         node_count: graph.node_count(),
         edge_count: graph.edge_count(),
-        has_js_internal_edges: false,
+        has_js_internal_edges,
     }
 }
 
@@ -404,6 +577,42 @@ mod tests {
             Some("Trusted<AudioContext> (refs=1)")
         );
         assert_eq!(path.steps[2].edge_label.as_deref(), Some("owningGlobal"));
+    }
+
+    #[test]
+    fn parse_dump_heap_extracts_js_retaining_path_to_zombie_global() {
+        let mut graph = HeapGraph::default();
+        graph.add_node(
+            0x3000,
+            HeapNodeKind::ZombieGlobal,
+            "url(https://iframe.test/) [zombie]",
+        );
+
+        let sample_dump = "\
+# Roots
+0x1000 B exact-marking-root
+==========
+# Zone 0x999
+0x1000 B Object Window
+> 0x2000 B onMessageHandler
+0x2000 B Object Function onMessage
+> 0x3000 B fun_environment
+0x3000 B Object Window
+";
+        parse_dump_heap_into_graph(sample_dump, &mut graph);
+
+        let targets = HashSet::from([0x3000]);
+        let paths = graph.shortest_paths_to_targets(&targets, 5, 10);
+        assert_eq!(paths.len(), 1);
+        let steps = &paths[0].steps;
+        assert_eq!(steps.len(), 4);
+        assert_eq!(steps[0].node_label, "SpiderMonkey::GCRoots");
+        assert_eq!(steps[1].node_label, "Object Window");
+        assert_eq!(steps[1].edge_label.as_deref(), Some("exact-marking-root"));
+        assert_eq!(steps[2].node_label, "Object Function onMessage");
+        assert_eq!(steps[2].edge_label.as_deref(), Some("onMessageHandler"));
+        assert_eq!(steps[3].node_label, "url(https://iframe.test/) [zombie]");
+        assert_eq!(steps[3].edge_label.as_deref(), Some("fun_environment"));
     }
 
     #[test]
