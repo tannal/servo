@@ -9,7 +9,7 @@ use std::collections::HashSet;
 use std::default::Default;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use bytes::{Bytes, BytesMut};
@@ -421,6 +421,8 @@ pub(crate) struct WorkerGlobalScope {
     online: Cell<bool>,
 }
 
+static ACTIVE_WORKER_COUNT: AtomicUsize = AtomicUsize::new(0);
+
 impl WorkerGlobalScope {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn new_inherited(
@@ -438,6 +440,22 @@ impl WorkerGlobalScope {
     ) -> Self {
         // Install a pipeline-namespace in the current thread.
         PipelineNamespace::auto_install();
+
+        let active_workers = ACTIVE_WORKER_COUNT.fetch_add(1, Ordering::Relaxed) + 1;
+        profile_traits::info_event!(
+            "worker.lifecycle",
+            category = "worker",
+            audience = profile_traits::audience::BOTH,
+            state = "created",
+            url = worker_url.as_str(),
+            active_workers = active_workers as u64
+        );
+        profile_traits::counter_event!(
+            "worker.active_count",
+            category = "worker",
+            audience = profile_traits::audience::BOTH,
+            value = active_workers as u64
+        );
 
         #[cfg(feature = "devtools")]
         let devtools_receiver = init.from_devtools_sender.as_ref().and(devtools_receiver);
@@ -1274,10 +1292,27 @@ impl WorkerGlobalScope {
 
         // Step 2. Set workerGlobal's closing flag to true. (This prevents any
         // further tasks from being queued.)
-        if !self.closing.swap(true, Ordering::SeqCst) &&
-            let Some(shared) = self.downcast::<SharedWorkerGlobalScope>()
-        {
-            shared.notify_closing();
+        if !self.closing.swap(true, Ordering::SeqCst) {
+            let active_workers = ACTIVE_WORKER_COUNT
+                .fetch_sub(1, Ordering::Relaxed)
+                .saturating_sub(1);
+            profile_traits::info_event!(
+                "worker.lifecycle",
+                category = "worker",
+                audience = profile_traits::audience::BOTH,
+                state = "closed",
+                url = self.get_url().as_str(),
+                active_workers = active_workers as u64
+            );
+            profile_traits::counter_event!(
+                "worker.active_count",
+                category = "worker",
+                audience = profile_traits::audience::BOTH,
+                value = active_workers as u64
+            );
+            if let Some(shared) = self.downcast::<SharedWorkerGlobalScope>() {
+                shared.notify_closing();
+            }
         }
         if let Some(control) = self.shared_worker_control() {
             control.wake_waiters();
