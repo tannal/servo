@@ -354,7 +354,7 @@ impl HostElement for WasmHostState {
         let element = self.element(&self_rep)?;
         let cx = self.cx();
         element
-            .GetAttribute(cx, DOMString::from(name))
+            .GetAttribute(DOMString::from(name))
             .map(|value| value.to_string())
     }
 

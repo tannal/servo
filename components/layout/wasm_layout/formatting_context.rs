@@ -14,6 +14,7 @@ use script::layout_dom::ServoLayoutNode;
 use servo_arc::Arc as ServoArc;
 use style::Zero;
 use style::context::SharedStyleContext;
+use style::dom::NodeInfo;
 use style::properties::ComputedValues;
 use style::values::computed::font::MathStyle;
 use style::values::specified::text::TextTransformCase;
@@ -25,9 +26,9 @@ use crate::dom::{BoxSlot, LayoutBox, WeakLayoutBox};
 use crate::dom_traversal::{
     BoxTreeString, Contents, NodeAndStyleInfo, NonReplacedContents, TraversalHandler,
 };
-use crate::formatting_contexts::{
-    Baselines, IndependentFormattingContext, IndependentFloatOrAtomicLayoutResult,
-};
+use crate::containing_block::{ConstraintSpace, ContainingBlock};
+use crate::flow::IndependentFloatOrAtomicLayoutResult;
+use crate::formatting_contexts::{Baselines, IndependentFormattingContext};
 use crate::fragment_tree::{
     BoxFragment, CollapsedBlockMargins, Fragment, FragmentAndLogicalRect, FragmentChildren,
     PhysicalBoxSides,
@@ -36,9 +37,9 @@ use crate::geom::{LogicalRect, LogicalSides, LogicalVec2};
 use crate::layout_box_base::{IndependentFormattingContextLayoutResult, LayoutBoxBase};
 use crate::positioned::{PositioningContext, PositioningContextLength};
 use crate::sizing::{InlineContentSizesResult, SizeConstraint};
-use crate::style_ext::{DisplayGeneratingBox, DisplayInside, LayoutStyle};
+use crate::style_ext::{ComputedValuesExt, DisplayGeneratingBox, DisplayInside, LayoutStyle};
 use crate::wasm_layout::{self, ChildLayoutOutput, wit_types};
-use crate::{ConstraintSpace, ContainingBlock, PropagatedBoxTreeData};
+use crate::PropagatedBoxTreeData;
 
 pub(crate) fn empty_node_info() -> wit_types::NodeInfo {
     wit_types::NodeInfo {
@@ -127,8 +128,8 @@ fn extract_node_metadata(
     let Some(el) = info.node.as_element() else {
         return (String::new(), String::new(), Vec::new(), None);
     };
-    let namespace = el.namespace().as_ref().to_string();
-    let tag = el.local_name().as_ref().to_string();
+    let namespace = AsRef::<str>::as_ref(el.namespace()).to_string();
+    let tag = AsRef::<str>::as_ref(el.local_name()).to_string();
     let mut attributes = Vec::new();
     for attr_name in wasm_layout::plugin_layout_attributes() {
         let local = LocalName::from(attr_name.as_str());
@@ -138,8 +139,8 @@ fn extract_node_metadata(
     }
     let mut text_buf = String::new();
     for child in info.node.dom_children() {
-        if let Some(s) = child.text_content() {
-            text_buf.push_str(&s);
+        if child.is_text_node() {
+            text_buf.push_str(&child.text_content());
         }
     }
     let text = (!text_buf.is_empty()).then_some(text_buf);
@@ -351,7 +352,7 @@ impl<'a, 'dom> TraversalHandler<'dom> for WasmTraversalBuilder<'a> {
         let is_claimed_wrapper = info
             .node
             .as_element()
-            .is_some_and(|el| wasm_layout::plugin_claims_namespace(el.namespace().as_ref()));
+            .is_some_and(|el| wasm_layout::plugin_claims_namespace(AsRef::<str>::as_ref(el.namespace())));
         if is_claimed_wrapper {
             let (namespace, tag, attributes, text) = extract_node_metadata(info);
             let wrapper = ArcRefCell::new(WasmFormattingContext {
@@ -369,6 +370,9 @@ impl<'a, 'dom> TraversalHandler<'dom> for WasmTraversalBuilder<'a> {
             self.children.push(WasmChildBox::Native(native_fc));
         }
     }
+
+    fn enter_display_contents(&mut self, _styles: crate::flow::inline::SharedInlineStyles) {}
+    fn leave_display_contents(&mut self) {}
 }
 
 #[derive(Debug, MallocSizeOf)]
@@ -527,7 +531,7 @@ impl WasmFormattingContext {
         let baseline = Au(call_out.metrics.baseline);
         let writing_mode = containing_block.style.writing_mode;
         let logical_rect = LogicalRect {
-            start_corner: pbm.padding_border_sums.start_offset() + margin.start_offset(),
+            start_corner: (pbm.padding + pbm.border + margin).start_offset(),
             size: content_size,
         };
 
@@ -583,10 +587,7 @@ impl WasmFormattingContext {
     ) -> IndependentFormattingContextLayoutResult {
         let constraint = wit_types::LayoutConstraint {
             available_inline: Some(containing_block.inline_size().0),
-            available_block: containing_block
-                .block_size()
-                .non_auto()
-                .map(|b| b.0),
+            available_block: containing_block.block_size().map(|b| b.0),
             custom_constraint: None,
         };
         let out = self.layout_with_constraint(

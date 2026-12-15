@@ -292,20 +292,19 @@ impl LayoutBoxBase {
         constraint_space: &ConstraintSpace,
         compute: impl FnOnce() -> InlineContentSizesResult,
     ) -> InlineContentSizesResult {
-        let maybe_block_size = constraint_space.block_size;
+        let maybe_block_size = constraint_space.maybe_quirky_block_size;
         let has_quirky = constraint_space.has_quirky_block_size;
-        if let Some((cached_block, cached_quirky, cached_result)) =
-            &*self.cached_inline_content_size.borrow()
-        {
+        if let Some(cached) = self.cached_inline_content_size.borrow().as_ref() {
+            let (cached_block, cached_quirky, cached_result) = **cached;
             if !cached_result.depends_on_block_constraints
-                || (*cached_block == maybe_block_size && *cached_quirky == has_quirky)
+                || (cached_block == maybe_block_size && cached_quirky == has_quirky)
             {
-                return *cached_result;
+                return cached_result;
             }
         }
         let result = compute();
         *self.cached_inline_content_size.borrow_mut() =
-            Some((maybe_block_size, has_quirky, result));
+            Some(Box::new((maybe_block_size, has_quirky, result)));
         result
     }
 

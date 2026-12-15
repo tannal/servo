@@ -19,22 +19,16 @@ use std::path::PathBuf;
 use std::sync::{Arc, LazyLock};
 
 use app_units::Au;
-use fonts::FontRef;
+use fonts::{FontMetricsType, FontRef};
 use rustc_hash::FxHashMap;
 use servo_wasm::{COMPONENT_REGISTRY, SERVO_WASM_ENGINE};
-use style::context::{SharedStyleContext, TreeCountingCaches};
-use style::parser::ParserContext;
+use style::Zero;
+use style::context::SharedStyleContext;
 use style::properties::ComputedValues;
-use style::rule_cache::RuleCacheConditions;
-use style::stylesheets::Origin;
-use style::stylesheets::container_rule::ContainerSizeQuery;
-use style::values::computed::{Context as ComputedContext, ToComputedValue};
-use style::values::specified::LengthPercentage;
-use style_traits::ParsingMode;
 use wasmtime::Store;
 use wasmtime::component::{Component, Linker};
 
-use crate::ContainingBlock;
+use crate::containing_block::{ConstraintSpace, ContainingBlock};
 use crate::context::LayoutContext;
 use crate::fragment_tree::{
     ExtraPaintOp, FragmentAndLogicalRect, WasmGlyphInstance, WasmGlyphRun,
@@ -213,7 +207,7 @@ impl wit_fonts::Host for HostState {
         _font_size: wit_types::Au,
     ) -> Option<wit_fonts::FontLineMetrics> {
         let font = self.fonts_by_id.get(&font_id)?;
-        let m = font.metrics();
+        let m = font.metrics(FontMetricsType::Horizontal);
         Some(wit_fonts::FontLineMetrics {
             ascent: m.ascent.0,
             descent: m.descent.0,
@@ -254,10 +248,11 @@ impl wit_fonts::Host for HostState {
 impl wit_host::Host for HostState {
     fn child_info(&mut self, child_index: u32) -> wit_types::NodeInfo {
         let idx = child_index as usize;
-        let children = self.children_slice();
-        let Some(child) = children.get(idx) else {
-            return formatting_context::empty_node_info();
+        let child_ptr = match self.children_slice().get(idx) {
+            Some(c) => c as *const WasmChildBox,
+            None => return formatting_context::empty_node_info(),
         };
+        let child = unsafe { &*child_ptr };
         let font_id = child.with_style(|s| self.font_for_style(s));
         child.to_node_info(font_id)
     }
@@ -279,7 +274,7 @@ impl wit_host::Host for HostState {
         }
         let ctx = unsafe { &*self.layout_context };
         let style = unsafe { &*self.current_style };
-        let cs = crate::ConstraintSpace::new(crate::sizing::SizeConstraint::default(), style, None);
+        let cs = ConstraintSpace::new(crate::sizing::SizeConstraint::default(), style, None);
         let res = child.inline_content_sizes(ctx, &cs);
         wit_types::IntrinsicSizes {
             min_content: res.sizes.min_content.0,
@@ -293,9 +288,9 @@ impl wit_host::Host for HostState {
         constraint: wit_types::LayoutConstraint,
     ) -> wit_types::BoxMetrics {
         let idx = child_index as usize;
-        let children = self.children_slice();
-        let Some(child) = children.get(idx) else {
-            return formatting_context::empty_box_metrics();
+        let child_ptr = match self.children_slice().get(idx) {
+            Some(c) => c as *const WasmChildBox,
+            None => return formatting_context::empty_box_metrics(),
         };
         if self.layout_context.is_null()
             || self.containing_block.is_null()
@@ -304,6 +299,7 @@ impl wit_host::Host for HostState {
         {
             return formatting_context::empty_box_metrics();
         }
+        let child = unsafe { &*child_ptr };
         let ctx = unsafe { &*self.layout_context };
         let cb = unsafe { &*self.containing_block };
         let pos = unsafe { &mut *self.positioning_context };
@@ -344,58 +340,76 @@ impl wit_host::Host for HostState {
 }
 
 fn resolve_css_length_percentage(
-    style_context: &SharedStyleContext,
+    _style_context: &SharedStyleContext,
     style: &ComputedValues,
     value: &str,
     percentage_basis: Au,
 ) -> Option<Au> {
-    let mut input = cssparser::ParserInput::new(value.trim());
-    let mut parser = cssparser::Parser::new(&mut input);
-    let url = style::stylesheets::UrlExtraData::from(
-        url::Url::parse("about:blank").expect("valid about:blank"),
-    );
-    let parser_ctx = ParserContext::new(
-        Origin::Author,
-        &url,
-        None,
-        ParsingMode::DEFAULT,
-        style_context.quirks_mode(),
-        Default::default(),
-        None,
-        None,
-        Default::default(),
-    );
-    let specified = LengthPercentage::parse_quirky(
-        &parser_ctx,
-        &mut parser,
-        style::values::specified::AllowQuirks::No,
-    )
-    .ok()?;
-    if parser.expect_exhausted().is_err() {
+    let s = value.trim();
+    if s.is_empty() {
         return None;
     }
-
-    let mut rule_cache_conditions = RuleCacheConditions::default();
-    let mut tree_counting_caches = TreeCountingCaches::default();
-    let style_builder = style::properties::StyleBuilder::new(
-        style_context.stylist.device(),
-        Some(style_context.stylist),
-        Some(style),
-        None,
-        None,
-        false,
-    );
-    let computed_ctx = ComputedContext::new(
-        style_builder,
-        style_context.quirks_mode(),
-        &mut rule_cache_conditions,
-        ContainerSizeQuery::none(),
-        style::stylist::RuleCascadeFlags::empty(),
-        &style::dom::DummyElementContext,
-        &mut tree_counting_caches,
-    );
-    let computed = specified.to_computed_value(&computed_ctx);
-    Some(computed.to_used_value(percentage_basis))
+    let em_px = style.get_font().font_size.computed_size().px();
+    // Split numeric prefix from unit suffix
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    if i < bytes.len() && (bytes[i] == b'+' || bytes[i] == b'-') {
+        i += 1;
+    }
+    let mut has_digit = false;
+    while i < bytes.len() && bytes[i].is_ascii_digit() {
+        has_digit = true;
+        i += 1;
+    }
+    if i < bytes.len() && bytes[i] == b'.' {
+        i += 1;
+        while i < bytes.len() && bytes[i].is_ascii_digit() {
+            has_digit = true;
+            i += 1;
+        }
+    }
+    if !has_digit {
+        return None;
+    }
+    if i < bytes.len() && (bytes[i] == b'e' || bytes[i] == b'E') {
+        let save = i;
+        i += 1;
+        if i < bytes.len() && (bytes[i] == b'+' || bytes[i] == b'-') {
+            i += 1;
+        }
+        let exp_start = i;
+        while i < bytes.len() && bytes[i].is_ascii_digit() {
+            i += 1;
+        }
+        if i == exp_start {
+            i = save;
+        }
+    }
+    let num: f32 = s[..i].parse().ok()?;
+    let unit = s[i..].trim().to_ascii_lowercase();
+    let px = match unit.as_str() {
+        "" => {
+            if num == 0.0 {
+                0.0
+            } else {
+                return None;
+            }
+        },
+        "px" => num,
+        "em" => num * em_px,
+        "ex" => num * em_px * 0.5,
+        "ch" => num * em_px * 0.5,
+        "rem" => num * 16.0,
+        "pt" => num * (96.0 / 72.0),
+        "pc" => num * 16.0,
+        "in" => num * 96.0,
+        "cm" => num * (96.0 / 2.54),
+        "mm" => num * (96.0 / 25.4),
+        "q" => num * (96.0 / 101.6),
+        "%" => return Some(Au::from_f32_px(percentage_basis.to_f32_px() * (num / 100.0))),
+        _ => return None,
+    };
+    Some(Au::from_f32_px(px))
 }
 
 thread_local! {
@@ -519,7 +533,7 @@ pub(crate) fn run_layout(
     let node_info = node_builder(font_id);
     let out = instance
         .servo_layout_plugin()
-        .call_layout(store, &node_info, children.len() as u32, constraint)
+        .call_layout(&mut *store, &node_info, children.len() as u32, constraint)
         .map_err(|e| log::error!("[Wasm Layout] layout() trapped: {e}"))
         .ok();
 

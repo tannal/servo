@@ -217,7 +217,7 @@ fn collect_document_classes(
     let mut stack: Vec<DomRoot<Node>> = vec![DomRoot::from_ref(root.upcast::<Node>())];
     while let Some(node) = stack.pop() {
         if let Some(element) = node.downcast::<Element>() {
-            if let Some(class) = element.GetAttribute(cx, DOMString::from_static("class")) {
+            if let Some(class) = element.GetAttribute(DOMString::from_static("class")) {
                 for token in class.to_string().split_whitespace() {
                     classes.insert(token.to_string());
                 }

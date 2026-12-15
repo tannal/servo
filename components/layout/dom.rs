@@ -896,6 +896,7 @@ impl<'dom> NodeExt<'dom> for ServoLayoutNode<'dom> {
                 TableLevelBox::Cell(..) | TableLevelBox::Caption(..),
             ),
             LayoutBox::TaffyItemBox(..) => true,
+            LayoutBox::WasmLevel(..) | LayoutBox::WasmNative(..) => true,
             LayoutBox::Text(..) => unreachable!("An element should never be a text node"),
             LayoutBox::Widget(..) => unreachable!("Widgets are always pseudo-elements."),
         }
@@ -1085,6 +1086,7 @@ impl<'dom> NodeExt<'dom> for ServoLayoutNode<'dom> {
                 _ => false,
             },
             LayoutBox::TaffyItemBox(..) => false,
+            LayoutBox::WasmLevel(..) | LayoutBox::WasmNative(..) => false,
             LayoutBox::Text(..) => unreachable!("An element should never be a text node"),
             LayoutBox::Widget(..) => unreachable!("Widgets are always pseudo-elements."),
         }
