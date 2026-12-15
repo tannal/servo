@@ -46,6 +46,13 @@ impl Guest for MathMLCorePlugin {
                 "depth".to_string(),
                 "voffset".to_string(),
             ],
+            leaf_tags: vec![
+                "mo".to_string(),
+                "mi".to_string(),
+                "mn".to_string(),
+                "ms".to_string(),
+                "mtext".to_string(),
+            ],
         }
     }
 

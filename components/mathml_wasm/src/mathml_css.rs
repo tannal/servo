@@ -56,6 +56,19 @@ mmultiscripts > :not(:first-child) {
   math-style: compact;
 }
 
+msub > :nth-child(2),
+msubsup > :nth-child(2),
+mmultiscripts > :nth-child(even),
+mmultiscripts > mprescripts ~ :nth-child(odd),
+mover[accent="true" i] > :first-child,
+munderover[accent="true" i] > :first-child {
+  math-shift: compact;
+}
+
+mmultiscripts > mprescripts ~ :nth-child(even) {
+  math-shift: inherit;
+}
+
 munder > :nth-child(2),
 munderover > :nth-child(2),
 mover > :nth-child(2),

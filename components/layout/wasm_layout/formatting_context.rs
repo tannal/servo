@@ -395,9 +395,10 @@ impl WasmFormattingContext {
         let base = LayoutBoxBase::new(info.into(), info.style.clone());
         let (namespace, tag, attributes, text) = extract_node_metadata(info);
 
-        // Leaf token / operator elements delegate their unstretched text to a native Flow IFC child 0,
-        // allowing the Wasm plugin to either lay out the text normally or replace it with stretched glyphs.
-        let is_leaf_token = matches!(tag.as_str(), "mo" | "mi" | "mn" | "ms" | "mtext");
+        // Leaf token / operator elements declared by the plugin delegate their unstretched text
+        // to a native Flow IFC child 0, allowing the Wasm plugin to either lay out the text
+        // normally or replace it with custom paint ops (e.g. stretched glyphs).
+        let is_leaf_token = wasm_layout::plugin_is_leaf_tag(&tag);
         let children = if is_leaf_token {
             let flow_fc = IndependentFormattingContext::construct(
                 context,
@@ -547,6 +548,10 @@ impl WasmFormattingContext {
             first: Some(baseline),
             last: Some(baseline),
         });
+        box_frag
+            .base
+            .flags
+            .insert(crate::fragment_tree::FragmentFlags::IS_CUSTOM_LAYOUT);
         if !call_out.paint_ops.is_empty() {
             box_frag = box_frag.with_extra_paint_ops(Some(call_out.paint_ops));
         }

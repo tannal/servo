@@ -178,6 +178,9 @@ impl<'a, Handler: PaintTraversalHandler> PaintTraversal<'a, Handler> {
                 state, root, true, /* at_root_of_stacking_context */
             );
         }
+        if root.extra_paint_ops().is_some() {
+            self.handler.visit_box_for_extra_paint(&inner_state, root);
+        }
     }
 
     /// An implementation of
@@ -246,13 +249,16 @@ impl<'a, Handler: PaintTraversalHandler> PaintTraversal<'a, Handler> {
                     return false;
                 }
 
-                // We will process inline atomics during the inline level and replaced traversal.
-                if box_fragment.is_atomic_inline_level() || box_fragment.is_flex_or_grid_item() {
+                // In normal HTML, we process inline atomics during the inline level and replaced traversal.
+                // Inside custom layout subtrees (e.g. MathML Core §3.1.4), in-flow children paint like block elements.
+                if !state.is_inside_custom_layout
+                    && (box_fragment.is_atomic_inline_level() || box_fragment.is_flex_or_grid_item())
+                {
                     return true;
                 }
 
                 // Don't paint any inline boxes, but do descend into them, in case they contain floats.
-                if box_fragment.is_inline_box() {
+                if box_fragment.is_inline_box() && !state.is_inside_custom_layout {
                     saw_inline_level_or_replaced = true;
                 } else {
                     self.handle_box(state, box_fragment);
@@ -334,6 +340,10 @@ impl<'a, Handler: PaintTraversalHandler> PaintTraversal<'a, Handler> {
                 child,
                 false, /* at_root_of_stacking_context */
             );
+        }
+        if !at_root_of_stacking_context && fragment.extra_paint_ops().is_some() {
+            self.handler
+                .visit_box_for_extra_paint(&inner_state, fragment);
         }
     }
 
@@ -542,6 +552,15 @@ pub(crate) trait PaintTraversalHandler {
         stacking_context_state: Self::StackingContextState,
     );
 
+    /// Paint extra graphics emitted by custom layout plugins (e.g. Wasm layout).
+    /// `state.origin` is the box's content-box origin.
+    fn visit_box_for_extra_paint(
+        &mut self,
+        _state: &TraversalState,
+        _fragment: &BoxFragmentWithStyle<'_>,
+    ) {
+    }
+
     fn visit_box(&mut self, state: &TraversalState, fragment: &BoxFragmentWithStyle<'_>);
     fn visit_iframe(&mut self, _state: &TraversalState, _fragment: &Arc<IFrameFragment>) {}
     fn visit_image(
@@ -587,6 +606,8 @@ pub(crate) struct TraversalState {
     /// Note that this does not include the box currently being visited, see
     /// [`Self::container_timing_roots_including`].
     pub container_timing_roots: ContainerTimingRoots,
+    /// True if currently traversing within a custom (e.g. Wasm) layout subtree.
+    pub is_inside_custom_layout: bool,
 }
 
 impl Default for TraversalState {
@@ -599,6 +620,7 @@ impl Default for TraversalState {
             accumulated_opacity: 1.0,
             containing_element_tag: Default::default(),
             container_timing_roots: Default::default(),
+            is_inside_custom_layout: false,
         }
     }
 }
@@ -664,6 +686,12 @@ impl TraversalState {
             } else {
                 self.containing_element_tag
             },
+            is_inside_custom_layout: self.is_inside_custom_layout
+                || box_fragment
+                    .base
+                    .flags
+                    .contains(FragmentFlags::IS_CUSTOM_LAYOUT)
+                || box_fragment.extra_paint_ops().is_some(),
         }
     }
 
@@ -697,6 +725,7 @@ impl TraversalState {
                 positioning_fragment.style.borrow().slow_clone_opacity(),
             containing_element_tag: self.containing_element_tag,
             container_timing_roots: self.container_timing_roots.clone(),
+            is_inside_custom_layout: self.is_inside_custom_layout,
         }
     }
 
@@ -712,6 +741,7 @@ impl TraversalState {
                     .map_or(1.0, |fragment| fragment.style().slow_clone_opacity()),
             containing_element_tag: self.containing_element_tag,
             container_timing_roots: stacking_context.container_timing_roots.clone(),
+            is_inside_custom_layout: self.is_inside_custom_layout,
         }
     }
 }

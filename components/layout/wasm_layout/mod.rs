@@ -121,6 +121,13 @@ pub(crate) fn plugin_ua_stylesheet() -> Option<&'static str> {
         .and_then(|p| p.manifest.ua_stylesheet.as_deref())
 }
 
+/// Returns true if `tag` was declared as a leaf token tag in the plugin manifest.
+pub(crate) fn plugin_is_leaf_tag(tag: &str) -> bool {
+    DEFAULT_PLUGIN
+        .as_ref()
+        .is_some_and(|p| p.manifest.leaf_tags.iter().any(|t| t == tag))
+}
+
 /// Per-call child layout output retained on the host side while the guest computes placements.
 pub(crate) struct ChildLayoutOutput {
     pub fragments: Vec<FragmentAndLogicalRect>,
@@ -137,7 +144,6 @@ struct HostState {
     children: *const [WasmChildBox],
     child_outputs: Vec<Option<ChildLayoutOutput>>,
     fonts_by_id: FxHashMap<u64, FontRef>,
-    next_font_id: u64,
 }
 
 // Safety: HostState is only ever accessed from its owning thread-local Store
@@ -154,7 +160,6 @@ impl HostState {
             children: &[],
             child_outputs: Vec::new(),
             fonts_by_id: FxHashMap::default(),
-            next_font_id: 1,
         }
     }
 
@@ -166,12 +171,19 @@ impl HostState {
         self.children = &[];
         self.child_outputs.clear();
         self.fonts_by_id.clear();
-        self.next_font_id = 1;
     }
 
+    /// Compute a globally stable font identity for `(font_face, pt_size)` so guest
+    /// OpenType table caches (`read-table`) remain sound across calls and webfont loads.
     fn register_font(&mut self, font: FontRef) -> u64 {
-        let id = self.next_font_id;
-        self.next_font_id += 1;
+        use std::hash::{Hash, Hasher};
+        let mut hasher = rustc_hash::FxHasher::default();
+        font.identifier().hash(&mut hasher);
+        font.descriptor.pt_size.hash(&mut hasher);
+        let id = match hasher.finish() {
+            0 => 1,
+            v => v,
+        };
         self.fonts_by_id.insert(id, font);
         id
     }

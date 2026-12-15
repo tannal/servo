@@ -202,6 +202,10 @@ interface plugin {
         ua-stylesheet: option<string>,
         /// Attributes that trigger layout invalidation when mutated.
         layout-attributes: list<string>,
+        /// Element tags within claimed namespaces whose contents are wrapped in a
+        /// single native Flow/IFC child (child 0), allowing the plugin to either
+        /// lay out inline text normally or replace it with custom paint ops.
+        leaf-tags: list<string>,
     }
 
     /// Called once when Servo loads the `.wasm` component.

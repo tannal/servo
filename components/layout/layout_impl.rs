@@ -1990,7 +1990,7 @@ impl FontMetricsProvider for LayoutFontMetricsProvider {
         vertical: bool,
         font: &Font,
         base_size: CSSPixelLength,
-        _flags: QueryFontMetricsFlags,
+        flags: QueryFontMetricsFlags,
     ) -> FontMetrics {
         let font_context = &self.0;
         let font_group = self
@@ -2000,6 +2000,24 @@ impl FontMetricsProvider for LayoutFontMetricsProvider {
         let Some(first_font) = font_group.first(font_context) else {
             return Default::default();
         };
+
+        let math_scales = flags
+            .contains(QueryFontMetricsFlags::NEEDS_MATH_SCALES)
+            .then(|| {
+                let data = first_font.read_table_bytes(u32::from_be_bytes(*b"MATH"))?;
+                if data.len() < 10 {
+                    return None;
+                }
+                let constants_off = u16::from_be_bytes([data[4], data[5]]) as usize;
+                let c = data.get(constants_off..constants_off + 4)?;
+                let s1 = i16::from_be_bytes([c[0], c[1]]);
+                let s2 = i16::from_be_bytes([c[2], c[3]]);
+                Some((
+                    (s1 > 0).then(|| s1 as f32 / 100.0),
+                    (s2 > 0).then(|| s2 as f32 / 100.0),
+                ))
+            })
+            .flatten();
 
         let metrics_type = if vertical {
             FontMetricsType::Vertical
@@ -2050,8 +2068,8 @@ impl FontMetricsProvider for LayoutFontMetricsProvider {
             cap_height: None,
             ic_width,
             ascent: first_font_metrics.ascent.into(),
-            script_percent_scale_down: None,
-            script_script_percent_scale_down: None,
+            script_percent_scale_down: math_scales.and_then(|(s1, _)| s1),
+            script_script_percent_scale_down: math_scales.and_then(|(_, s2)| s2),
         }
     }
 
