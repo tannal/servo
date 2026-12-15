@@ -131,7 +131,9 @@ impl MathTextBlock {
                 .map(|font| {
                     font.math_constants(is_display)
                         .map(|c| c.axis_height)
-                        .unwrap_or_else(|| font.metrics().x_height / 2)
+                        .unwrap_or_else(|| {
+                            font.metrics(fonts::FontMetricsType::Horizontal).x_height / 2
+                        })
                 })
                 .unwrap_or_default();
             content_size.block / 2 + axis_height
@@ -139,12 +141,12 @@ impl MathTextBlock {
             baselines.first.unwrap_or(content_size.block)
         };
 
-        let padding = LogicalSides::from_physical(&fragment.fragment.sides.padding, writing_mode);
-        let border = LogicalSides::from_physical(&fragment.fragment.sides.border, writing_mode);
+        let padding = LogicalSides::from_physical(&fragment.fragment.padding(), writing_mode);
+        let border = LogicalSides::from_physical(&fragment.fragment.border(), writing_mode);
         let pbm = PaddingBorderMargin {
             padding,
             border,
-            margin: LogicalSides::from_physical(&fragment.fragment.sides.margin, writing_mode)
+            margin: LogicalSides::from_physical(&fragment.fragment.margin(), writing_mode)
                 .map(|value| AuOrAuto::LengthPercentage(*value)),
             padding_border_sums: (padding + border).sum(),
         };

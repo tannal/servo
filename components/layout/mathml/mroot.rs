@@ -62,7 +62,7 @@ impl RadicalParameters {
         // MathML Core §3.3.3 fallback constants when font has no MATH table.
         let (rule_thickness, x_height) = font
             .map(|f| {
-                let m = f.metrics();
+                let m = f.metrics(fonts::FontMetricsType::Horizontal);
                 (
                     m.underline_size.max(Au::from_px(1)),
                     m.x_height.max(Au::zero()),
@@ -414,6 +414,7 @@ impl MathRadicalBlock {
             Some(containing_block.inline_size()),
             || natural_width.into(),
             false,
+            || None,
         );
         let natural_block = total_ascent + total_descent;
         let content_block = box_sizes.content_box_sizes.block.resolve(
@@ -423,6 +424,7 @@ impl MathRadicalBlock {
             containing_block.block_size(),
             || natural_block.into(),
             false,
+            || None,
         );
 
         let (index_x, surd_x, base_x) = if is_rtl {

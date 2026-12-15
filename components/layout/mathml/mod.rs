@@ -154,7 +154,7 @@ impl<'a, 'dom> TraversalHandler<'dom> for MathTraversalBuilder<'a, 'dom> {
                     },
                     block_container => {
                         let bfc =
-                            BlockFormattingContext::from_block_container(block_container, false, None);
+                            BlockFormattingContext::from_block_container(block_container, crate::flow::BlockFormattingContextKind::root());
                         let contents = IndependentFormattingContextContents::Flow(bfc);
                         let independent_fc = IndependentFormattingContext::new(
                             LayoutBoxBase::new(info.into(), info.style.clone()),
@@ -182,7 +182,7 @@ impl<'a, 'dom> TraversalHandler<'dom> for MathTraversalBuilder<'a, 'dom> {
 
                 let block_container = block_builder.finish();
                 let bfc =
-                    BlockFormattingContext::from_block_container(block_container, false, None);
+                    BlockFormattingContext::from_block_container(block_container, crate::flow::BlockFormattingContextKind::root());
                 let contents = IndependentFormattingContextContents::Flow(bfc);
 
                 let independent_fc = IndependentFormattingContext::new(
@@ -231,7 +231,7 @@ pub(crate) fn translate_fragments(
     offset_x: Au,
     offset_y: Au,
 ) {
-    let translation = LogicalVec2 {
+    let translation = crate::geom::LogicalVec2 {
         inline: offset_x,
         block: offset_y,
     };
@@ -564,7 +564,7 @@ impl MathLevelBox {
                 ),
                 block_container => {
                     let bfc =
-                        BlockFormattingContext::from_block_container(block_container, false, None);
+                        BlockFormattingContext::from_block_container(block_container, crate::flow::BlockFormattingContextKind::root());
                     let fc_contents = IndependentFormattingContextContents::Flow(bfc);
                     let independent_fc = IndependentFormattingContext::new(
                         LayoutBoxBase::new(
@@ -787,7 +787,7 @@ impl MathLevelBox {
         self.with_base(|base| {
             base.clear_fragments();
             for fragment in &output.fragments {
-                base.add_fragment(fragment.clone());
+                base.add_fragment(fragment.fragment.clone());
             }
         });
 

@@ -676,7 +676,8 @@ impl IndependentFormattingContext {
             IndependentFormattingContextContents::Table(_) => None,
             IndependentFormattingContextContents::Flow(_) |
             IndependentFormattingContextContents::Flex(_) |
-            IndependentFormattingContextContents::Grid(_) => self
+            IndependentFormattingContextContents::Grid(_) |
+            IndependentFormattingContextContents::Math(_) => self
                 .style()
                 .preferred_aspect_ratio_for_non_replaced(padding_border_sums),
         }

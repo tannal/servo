@@ -76,7 +76,7 @@ impl UnderOverParameters {
 
         let (x_height, rule_thickness) = font
             .map(|f| {
-                let m = f.metrics();
+                let m = f.metrics(fonts::FontMetricsType::Horizontal);
                 (
                     m.x_height.max(font_size / 2),
                     m.underline_size.max(Au::from_px(1)),
@@ -578,6 +578,7 @@ impl MathUnderOverBlock {
             Some(containing_block.inline_size()),
             || natural_width.into(),
             false,
+            || None,
         );
         let natural_block = total_ascent + total_descent;
         let content_block = box_sizes.content_box_sizes.block.resolve(
@@ -587,6 +588,7 @@ impl MathUnderOverBlock {
             containing_block.block_size(),
             || natural_block.into(),
             false,
+            || None,
         );
 
         let base_x = (content_width - base_w) / 2;
@@ -738,6 +740,7 @@ impl MathUnderOverBlock {
             Some(containing_block.inline_size()),
             || natural_width.into(),
             false,
+            || None,
         );
         let natural_block = total_ascent + total_descent;
         let content_block = box_sizes.content_box_sizes.block.resolve(
@@ -747,6 +750,7 @@ impl MathUnderOverBlock {
             containing_block.block_size(),
             || natural_block.into(),
             false,
+            || None,
         );
 
         let (base_x, script_x) = if is_rtl {

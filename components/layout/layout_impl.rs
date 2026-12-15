@@ -1997,7 +1997,7 @@ impl FontMetricsProvider for LayoutFontMetricsProvider {
         let Some(first_font) = font_group.first(font_context) else {
             return Default::default();
         };
-        let first_font_metrics = first_font.metrics();
+        let first_font_metrics = first_font.metrics(fonts::FontMetricsType::Horizontal);
         let math_scales = flags
             .contains(QueryFontMetricsFlags::NEEDS_MATH_SCALES)
             .then(|| first_font.math_font_scales())

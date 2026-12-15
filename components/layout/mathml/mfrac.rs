@@ -112,7 +112,7 @@ impl FractionMetrics {
             .map(|font| {
                 // Initialize lazy metrics rather than depending on whether some
                 // earlier operation happened to populate the font's cache.
-                let metrics = font.metrics();
+                let metrics = font.metrics(fonts::FontMetricsType::Horizontal);
                 (metrics.x_height / 2, metrics.underline_size.max(Au::zero()))
             })
             .unwrap_or((Au::zero(), Au::zero()));
@@ -462,6 +462,7 @@ impl MathFractionBlock {
             Some(available_inline_size),
             || children_width.into(),
             false,
+            || None,
         );
 
         let is_display_style = style.get_font().math_style == MathStyle::Normal;
@@ -496,6 +497,7 @@ impl MathFractionBlock {
             containing_block.block_size(),
             || natural_block.into(),
             false,
+            || None,
         );
 
         let numerator_x = (content_width - numerator_output.metrics.size.inline) / 2;

@@ -383,7 +383,9 @@ impl MathOperatorBlock {
                 let axis = font
                     .math_constants(is_display_style)
                     .map(|c| c.axis_height)
-                    .unwrap_or_else(|| font.metrics().x_height / 2);
+                    .unwrap_or_else(|| {
+                        font.metrics(fonts::FontMetricsType::Horizontal).x_height / 2
+                    });
 
                 let natural_span = |dir: MathStretchDirection| -> Au {
                     font.math_glyph_extents(ch)
@@ -537,19 +539,11 @@ impl MathOperatorBlock {
         );
         positioning_context.append(ifc_positioning_context);
 
-        let fragments = result.fragments.into_physical_fragments(
-            style.writing_mode,
-            crate::geom::LogicalVec2 {
-                inline: containing_block.inline_size(),
-                block: result.content_block_size,
-            },
-        );
+        let fragments = result.fragments.0;
         let mut natural_inline_size = Au::zero();
         for frag in &fragments {
-            if let Some(base) = frag.base() {
-                let rect = base.rect();
-                natural_inline_size = natural_inline_size.max(rect.origin.x + rect.size.width);
-            }
+            natural_inline_size = natural_inline_size
+                .max(frag.logical_rect.start_corner.inline + frag.logical_rect.size.inline);
         }
         if natural_inline_size == Au::zero() {
             natural_inline_size = containing_block.inline_size();
