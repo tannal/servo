@@ -25,13 +25,33 @@ interface document {
         client-y: f64,
     }
 
+    enum selection-direction { none, forward, backward }
+
+    /// Ordered offsets in UTF-16 code units, matching the HTML form APIs.
+    record text-selection {
+        start: u32,
+        end: u32,
+        direction: selection-direction,
+    }
+
+    record listener-options {
+        /// Set to false to avoid copying a form control's entire text for
+        /// cursor, scroll and other notifications. event-data.value is then "".
+        include-value: bool,
+    }
+
     resource element {
+        /// Absent for elements without a text selection (including non-text inputs).
+        get-selection: func() -> option<text-selection>;
+        /// Applies HTML setSelectionRange clamping. False if unsupported.
+        set-selection: func(selection: text-selection) -> bool;
+
         set-attribute: func(name: string, value: string);
         get-attribute: func(name: string) -> option<string>;
         remove-attribute: func(name: string);
 
         /// Read/write common IDL properties.  Currently `value` and `checked`
-        /// are supported for form controls.
+        /// are supported for form controls. `scrollTop` is read-only.
         get-property: func(name: string) -> string;
         set-property: func(name: string, value: string);
 
@@ -46,6 +66,7 @@ interface document {
         get-text-content: func() -> string;
 
         add-event-listener: func(event-type: string, handler-id: string);
+        add-event-listener-with-options: func(event-type: string, handler-id: string, options: listener-options);
         remove-event-listener: func(event-type: string, handler-id: string);
 
         focus: func();

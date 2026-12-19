@@ -168,7 +168,7 @@ enum EventListenerType {
     Additive(TracedCallback<EventListener>),
     Inline(RefCell<InlineEventListener>),
 
-    Wasm(DOMString, Dom<GlobalScope>),
+    Wasm(DOMString, Dom<GlobalScope>, bool),
 }
 
 impl js::gc::Rootable for EventListenerType {}
@@ -187,9 +187,13 @@ impl EventListenerType {
             EventListenerType::Additive(ref listener) => {
                 Some(CompiledEventListener::Listener(listener.clone()))
             },
-            EventListenerType::Wasm(ref handler_id, ref global) => Some(
-                CompiledEventListener::Wasm(handler_id.clone(), Dom::from_ref(&**global)),
-            ),
+            EventListenerType::Wasm(ref handler_id, ref global, include_value) => {
+                Some(CompiledEventListener::Wasm(
+                    handler_id.clone(),
+                    Dom::from_ref(&**global),
+                    include_value,
+                ))
+            },
         }
     }
 
@@ -206,7 +210,7 @@ pub(crate) enum CompiledEventListener {
     Listener(TracedCallback<EventListener>),
     Handler(CommonEventHandler),
 
-    Wasm(DOMString, Dom<GlobalScope>),
+    Wasm(DOMString, Dom<GlobalScope>, bool),
 }
 
 impl js::gc::Rootable for CompiledEventListener {}
@@ -214,7 +218,7 @@ impl js::gc::Rootable for CompiledEventListener {}
 impl CompiledEventListener {
     #[expect(unsafe_code)]
     pub(crate) fn associated_global(&self) -> DomRoot<GlobalScope> {
-        if let CompiledEventListener::Wasm(_, global) = self {
+        if let CompiledEventListener::Wasm(_, global, _) = self {
             return DomRoot::from_ref(&**global);
         }
 
@@ -244,7 +248,7 @@ impl CompiledEventListener {
     ) -> Fallible<()> {
         // Step 3
         match *self {
-            CompiledEventListener::Wasm(ref handler_id, _) => {
+            CompiledEventListener::Wasm(ref handler_id, _, include_value) => {
                 // The WebAssembly runtime owns the realm/JSContext setup for
                 // the callback, since it has to refresh the store's context
                 // and enter the component's global realm.
@@ -253,6 +257,7 @@ impl CompiledEventListener {
                     &handler_id.to_string(),
                     object,
                     event,
+                    include_value,
                 );
                 Ok(())
             },
@@ -475,7 +480,12 @@ impl EventTarget {
     }
 
     /// Register a native WebAssembly event listener directly on this EventTarget!
-    pub(crate) fn add_wasm_event_listener(&self, ty: DOMString, handler_id: DOMString) {
+    pub(crate) fn add_wasm_event_listener(
+        &self,
+        ty: DOMString,
+        handler_id: DOMString,
+        include_value: bool,
+    ) {
         let ty_atom = Atom::from(ty);
         let mut handlers = self.ensure_handlers();
         let entries = match handlers.entry(ty_atom.clone()) {
@@ -486,7 +496,7 @@ impl EventTarget {
         let global = self.global();
         entries.push(Rc::new(RefCell::new(EventListenerEntry {
             phase: ListenerPhase::Bubbling,
-            listener: EventListenerType::Wasm(handler_id, Dom::from_ref(&*global)),
+            listener: EventListenerType::Wasm(handler_id, Dom::from_ref(&*global), include_value),
             once: false,
             passive: false,
             removed: false,

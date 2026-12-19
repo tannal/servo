@@ -55,7 +55,7 @@ pub mod wit_dom {
     });
 }
 
-use wit_dom::servo::dom::document::EventData;
+use wit_dom::servo::dom::document::{EventData, ListenerOptions, SelectionDirection, TextSelection};
 use wit_dom::App;
 use wit_dom::servo::dom::console::Host as ConsoleHost;
 use wit_dom::servo::dom::document::{Host as DocumentHost, HostElement};
@@ -125,9 +125,10 @@ pub(crate) fn dispatch_wasm_event(
     handler_id: &str,
     target: &EventTarget,
     event: &Event,
+    include_value: bool,
 ) {
     let (app_id, handler_id) = split_handler_id(handler_id);
-    let event_data = build_event_data(handler_id, target, event);
+    let event_data = build_event_data(handler_id, target, event, include_value);
 
     with_app(cx, app_id, |store, app| {
         app.call_on_event(store, &event_data)
@@ -147,7 +148,12 @@ fn split_handler_id(handler_id: &str) -> (usize, &str) {
     }
 }
 
-fn build_event_data(handler_id: &str, target: &EventTarget, event: &Event) -> EventData {
+fn build_event_data(
+    handler_id: &str,
+    target: &EventTarget,
+    event: &Event,
+    include_value: bool,
+) -> EventData {
     let event_type = event.type_().to_string();
 
     let key = event
@@ -165,9 +171,11 @@ fn build_event_data(handler_id: &str, target: &EventTarget, event: &Event) -> Ev
         .unwrap_or((0.0, 0.0));
 
     let (value, checked) = if let Some(input) = target.downcast::<HTMLInputElement>() {
-        (input.Value().to_string(), input.Checked())
+        let value = if include_value { input.Value().to_string() } else { String::new() };
+        (value, input.Checked())
     } else if let Some(textarea) = target.downcast::<HTMLTextAreaElement>() {
-        (textarea.Value().to_string(), false)
+        let value = if include_value { textarea.Value().to_string() } else { String::new() };
+        (value, false)
     } else {
         (String::new(), false)
     };
@@ -298,12 +306,30 @@ impl HostElement for WasmHostState {
         event_type: String,
         handler_id: String,
     ) {
+        self.add_event_listener_with_options(
+            self_rep,
+            event_type,
+            handler_id,
+            ListenerOptions { include_value: true },
+        );
+    }
+
+    fn add_event_listener_with_options(
+        &mut self,
+        self_rep: Resource<wit_dom::servo::dom::document::Element>,
+        event_type: String,
+        handler_id: String,
+        options: ListenerOptions,
+    ) {
         let Some(node) = self.node(&self_rep) else {
             return;
         };
         let handler_id = format!("{}:{}", self.app_id, handler_id);
-        node.upcast::<EventTarget>()
-            .add_wasm_event_listener(DOMString::from(event_type), DOMString::from(handler_id));
+        node.upcast::<EventTarget>().add_wasm_event_listener(
+            DOMString::from(event_type),
+            DOMString::from(handler_id),
+            options.include_value,
+        );
     }
 
     fn remove_event_listener(
@@ -375,7 +401,11 @@ impl HostElement for WasmHostState {
         self_rep: Resource<wit_dom::servo::dom::document::Element>,
         name: String,
     ) -> String {
-        if name == "value" {
+        if name == "scrollTop" {
+            if let Some(element) = self.element(&self_rep) {
+                return element.ScrollTop(self.cx()).to_string();
+            }
+        } else if name == "value" {
             if let Some(input) = self.input(&self_rep) {
                 return input.Value().to_string();
             }
@@ -416,6 +446,62 @@ impl HostElement for WasmHostState {
                 let cx = self.cx();
                 input.SetChecked(cx, checked);
             }
+        }
+    }
+
+    fn get_selection(
+        &mut self,
+        self_rep: Resource<wit_dom::servo::dom::document::Element>,
+    ) -> Option<TextSelection> {
+        let node = self.node(&self_rep)?;
+        let (start, end, direction) = if let Some(input) = node.downcast::<HTMLInputElement>() {
+            (
+                input.GetSelectionStart()?,
+                input.GetSelectionEnd()?,
+                input.GetSelectionDirection(),
+            )
+        } else {
+            let area = node.downcast::<HTMLTextAreaElement>()?;
+            (
+                area.GetSelectionStart()?,
+                area.GetSelectionEnd()?,
+                area.GetSelectionDirection(),
+            )
+        };
+        let direction = match direction.as_ref().map(|s| s.to_string()).as_deref() {
+            Some("forward") => SelectionDirection::Forward,
+            Some("backward") => SelectionDirection::Backward,
+            _ => SelectionDirection::None,
+        };
+        Some(TextSelection {
+            start,
+            end,
+            direction,
+        })
+    }
+
+    fn set_selection(
+        &mut self,
+        self_rep: Resource<wit_dom::servo::dom::document::Element>,
+        selection: TextSelection,
+    ) -> bool {
+        let Some(node) = self.node(&self_rep) else {
+            return false;
+        };
+        let direction = Some(DOMString::from(match selection.direction {
+            SelectionDirection::Forward => "forward",
+            SelectionDirection::Backward => "backward",
+            SelectionDirection::None => "none",
+        }));
+        if let Some(input) = node.downcast::<HTMLInputElement>() {
+            input
+                .SetSelectionRange(selection.start, selection.end, direction)
+                .is_ok()
+        } else if let Some(area) = node.downcast::<HTMLTextAreaElement>() {
+            area.SetSelectionRange(selection.start, selection.end, direction)
+                .is_ok()
+        } else {
+            false
         }
     }
 

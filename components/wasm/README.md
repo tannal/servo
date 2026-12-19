@@ -116,6 +116,23 @@ Future versions should support component-to-component linking through the same
 host linker.  That is the natural place to plug in `railwind.wasm` as a
 separate CSS compiler component rather than linking its core into the app.
 
+### Text editing and event payloads
+
+The [Zed text core example](https://github.com/tannal/servo-wasm-zed) uses three additions
+to the document interface. Existing components can still import their original
+subset of methods. Guests using these additions need an updated host.
+
+- `element.get-selection()` returns ordered UTF-16 offsets and the direction
+  for a textarea or a text input. It returns no selection for unsupported
+  controls. `set-selection` delegates to HTML setSelectionRange and reports
+  success. Convert the indices before slicing a UTF-8 string.
+- `element.add-event-listener-with-options` accepts `include-value`. Set it
+  to false for key, selection or scroll notifications that need no text.
+  The host skips reading the form value and sends an empty string in the
+  existing event record. The original listener method still includes values.
+- `element.get-property("scrollTop")` reads the vertical scroll offset in
+  CSS pixels. Read it on scroll rather than on every keyboard event.
+
 ## 4. Event loop and asynchronous work
 
 Synchronous exports (`run`, `on-event`) execute on the ScriptThread with the
