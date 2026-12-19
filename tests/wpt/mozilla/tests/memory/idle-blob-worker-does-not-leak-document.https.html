@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<title>Document objects for iframes that spawn burst-allocating blob workers are collected</title>
+<script src="/resources/testharness.js"></script>
+<script src="/resources/testharnessreport.js"></script>
+<script src="resources/leak-helpers.js"></script>
+<body>
+<script>
+promise_test(async () => {
+  const html = `
+    <script>
+      const src = \`
+        let keep = [];
+        for (let i = 0; i < 50000; i++) {
+          keep.push({ x: i });
+        }
+        keep = [];
+        postMessage("workerDone");
+      \`;
+      const url = URL.createObjectURL(new Blob([src], { type: "application/javascript" }));
+      const w = new Worker(url);
+      w.onmessage = () => window.parent.postMessage("workerDone");
+    <\/script>
+  `;
+  assert_true(
+    await createAndDestroyIframeWithHTML(html, "workerDone"),
+    "iframe with burst-allocating blob worker should not leak its Document"
+  );
+}, "burst-allocating blob worker does not leak document on iframe teardown");
+</script>
+</body>

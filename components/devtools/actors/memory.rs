@@ -119,6 +119,14 @@ impl MemoryActor {
     }
 
     pub fn measure(&self) -> TimelineMemoryReply {
+        self.measure_with_mode(false)
+    }
+
+    pub fn measure_lightweight(&self) -> TimelineMemoryReply {
+        self.measure_with_mode(true)
+    }
+
+    fn measure_with_mode(&self, lightweight: bool) -> TimelineMemoryReply {
         let Some((tx, rx)) = generic_channel::channel() else {
             return TimelineMemoryReply::default();
         };
@@ -126,6 +134,7 @@ impl MemoryActor {
             .script_sender
             .send(DevtoolScriptControlMsg::GetMemoryMeasurement(
                 self.pipeline_id,
+                lightweight,
                 tx,
             ))
             .is_err()
@@ -141,7 +150,9 @@ impl MemoryActor {
             // SpiderMonkey JS::CollectRuntimeStats is wired in.
             js_object_size: 0,
             js_string_size: 0,
-            js_other_size: measurement.js_gc_bytes,
+            js_other_size: measurement
+                .js_gc_bytes
+                .saturating_add(measurement.js_malloc_bytes),
             dom_size: measurement.dom_size,
             style_size: measurement.style_size,
             other_size: measurement.other_size,

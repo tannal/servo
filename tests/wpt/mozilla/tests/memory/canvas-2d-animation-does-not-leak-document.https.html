@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<title>Document objects for iframes with active Canvas 2D drawing loops are collected</title>
+<script src="/resources/testharness.js"></script>
+<script src="/resources/testharnessreport.js"></script>
+<script src="resources/leak-helpers.js"></script>
+<body>
+<script>
+promise_test(async () => {
+  const html = `
+    <canvas id="c" width="256" height="256"></canvas>
+    <script>
+      const ctx = document.getElementById("c").getContext("2d");
+      let frames = 0;
+      function tick() {
+        ctx.fillStyle = "rgba(10, 20, 30, 0.5)";
+        ctx.fillRect(0, 0, 256, 256);
+        const img = ctx.getImageData(0, 0, 64, 64);
+        ctx.putImageData(img, 0, 0);
+        frames++;
+        if (frames === 3) {
+          window.parent.postMessage("canvasReady");
+        }
+        requestAnimationFrame(tick);
+      }
+      requestAnimationFrame(tick);
+    <\/script>
+  `;
+  assert_true(
+    await createAndDestroyIframeWithHTML(html, "canvasReady"),
+    "iframe with active Canvas 2D rAF loop should not leak its Document"
+  );
+}, "Canvas 2D animation loop does not leak document on iframe teardown");
+</script>
+</body>

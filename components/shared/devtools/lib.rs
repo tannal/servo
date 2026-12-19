@@ -330,6 +330,7 @@ pub enum TimelineMarkerType {
 #[derive(Clone, Debug, Default, Deserialize, MallocSizeOf, Serialize)]
 pub struct TimelineMemoryMeasurement {
     pub js_gc_bytes: u64,
+    pub js_malloc_bytes: u64,
     pub dom_size: u64,
     pub style_size: u64,
     pub other_size: u64,
@@ -533,7 +534,9 @@ pub enum DevtoolScriptControlMsg {
     /// Withdraw request for live timeline notifications for a given pipeline.
     DropTimelineMarkers(PipelineId, Vec<TimelineMarkerType>),
     /// Request a real-time memory measurement for the given pipeline.
-    GetMemoryMeasurement(PipelineId, GenericSender<Option<TimelineMemoryMeasurement>>),
+    /// When `lightweight` is true (e.g. periodic Timeline polling), only O(1) counters
+    /// are read to avoid observer effect from walking the DOM/layout trees.
+    GetMemoryMeasurement(PipelineId, bool, GenericSender<Option<TimelineMemoryMeasurement>>),
     /// Request a heap reference-graph diagnostic report (roots, zombie globals,
     /// detached DOM summary, and shortest retaining paths).
     GetHeapDiagnostic(PipelineId, GenericSender<Option<HeapDiagnosticReport>>),

@@ -220,6 +220,8 @@ const ROOT_SPIDERMONKEY_JS: u64 = 2;
 const MAX_TOP_INTERFACES_PER_GLOBAL: usize = 10;
 const MAX_RETAINING_PATHS: usize = 20;
 const MAX_RETAINING_PATH_DEPTH: usize = 12;
+const MAX_DUMP_HEAP_NODES: u64 = 250_000;
+const MAX_DUMP_HEAP_EDGES: u64 = 1_000_000;
 
 fn parse_hex_addr(token: &str) -> Option<u64> {
     let hex = token
@@ -245,56 +247,70 @@ fn classify_dump_heap_node(desc: &str) -> HeapNodeKind {
     }
 }
 
-/// Parses SpiderMonkey's `js::DumpHeap` textual graph format into `HeapGraph`.
-///
-/// Format overview:
-/// - Root section (before `==========`): `<0xADDR> <COLOR> <ROOT_DESC>`
-/// - Cell section (after `==========`):
-///   - Cell line: `<0xADDR> <COLOR> <CELL_DESC>`
-///   - Edge line: `> <0xTARGET> <COLOR> <EDGE_NAME>`
-pub(crate) fn parse_dump_heap_into_graph(dump: &str, graph: &mut HeapGraph) {
-    graph.add_root(ROOT_SPIDERMONKEY_JS, "SpiderMonkey::GCRoots");
+/// Incremental line-by-line parser for SpiderMonkey's `js::DumpHeap` output.
+/// Keeps peak memory bounded by enforcing node and edge budgets while still
+/// draining the stream cleanly.
+struct DumpHeapStreamParser {
+    in_cells_section: bool,
+    current_cell: Option<u64>,
+    truncated: bool,
+}
 
-    let mut in_cells_section = false;
-    let mut current_cell: Option<u64> = None;
+impl DumpHeapStreamParser {
+    fn new(graph: &mut HeapGraph) -> Self {
+        graph.add_root(ROOT_SPIDERMONKEY_JS, "SpiderMonkey::GCRoots");
+        Self {
+            in_cells_section: false,
+            current_cell: None,
+            truncated: false,
+        }
+    }
 
-    for raw_line in dump.lines() {
+    fn feed_line(&mut self, raw_line: &str, graph: &mut HeapGraph) {
+        if self.truncated {
+            return;
+        }
+        if graph.node_count() >= MAX_DUMP_HEAP_NODES || graph.edge_count() >= MAX_DUMP_HEAP_EDGES {
+            self.truncated = true;
+            return;
+        }
+
         let line = raw_line.trim();
         if line.is_empty() || line.starts_with('#') {
-            continue;
+            return;
         }
         if line.starts_with("==========") {
-            in_cells_section = true;
-            current_cell = None;
-            continue;
+            self.in_cells_section = true;
+            self.current_cell = None;
+            return;
         }
 
-        if !in_cells_section {
+        if !self.in_cells_section {
             // Root entry: `0xADDR B root-description`
             let mut parts = line.splitn(3, char::is_whitespace);
             let Some(addr_str) = parts.next() else {
-                continue;
+                return;
             };
             let Some(addr) = parse_hex_addr(addr_str) else {
-                continue;
+                return;
             };
             let _color = parts.next();
             let root_desc = parts.next().map(str::trim).unwrap_or("root");
             graph.add_node(addr, HeapNodeKind::JsObject, format!("Cell(0x{addr:x})"));
             graph.add_edge(ROOT_SPIDERMONKEY_JS, addr, root_desc);
-            continue;
+            return;
         }
 
         if let Some(rest) = line.strip_prefix('>') {
-            let Some(from) = current_cell else {
-                continue;
+            let Some(from) = self.current_cell else {
+                return;
             };
             let mut parts = rest.trim_start().splitn(3, char::is_whitespace);
             let Some(target_str) = parts.next() else {
-                continue;
+                return;
             };
             let Some(target) = parse_hex_addr(target_str) else {
-                continue;
+                return;
             };
             let _color = parts.next();
             let edge_name = parts.next().map(str::trim).unwrap_or("edge");
@@ -303,10 +319,10 @@ pub(crate) fn parse_dump_heap_into_graph(dump: &str, graph: &mut HeapGraph) {
         } else {
             let mut parts = line.splitn(3, char::is_whitespace);
             let Some(addr_str) = parts.next() else {
-                continue;
+                return;
             };
             let Some(addr) = parse_hex_addr(addr_str) else {
-                continue;
+                return;
             };
             let _color = parts.next();
             let desc = parts.next().map(str::trim).unwrap_or("Cell");
@@ -321,16 +337,29 @@ pub(crate) fn parse_dump_heap_into_graph(dump: &str, graph: &mut HeapGraph) {
             } else {
                 graph.add_node(addr, kind, desc);
             }
-            current_cell = Some(addr);
+            self.current_cell = Some(addr);
         }
     }
 }
 
-/// Dumps SpiderMonkey's internal GC reference graph (roots, cells, and JS-to-JS edges)
-/// directly into an in-memory `FILE*` stream via `open_memstream` and `js::DumpHeap`.
+/// Parses SpiderMonkey's `js::DumpHeap` textual graph format into `HeapGraph`.
+#[cfg_attr(not(test), expect(dead_code))]
+pub(crate) fn parse_dump_heap_into_graph(dump: &str, graph: &mut HeapGraph) {
+    let mut parser = DumpHeapStreamParser::new(graph);
+    for raw_line in dump.lines() {
+        parser.feed_line(raw_line, graph);
+    }
+}
+
+/// Streams SpiderMonkey's internal GC reference graph (roots, cells, and JS-to-JS edges)
+/// through an OS pipe directly into `DumpHeapStreamParser`, avoiding large intermediate
+/// in-memory buffers that would distort RSS measurements.
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 #[expect(unsafe_code)]
 fn dump_spidermonkey_heap_into_graph(cx: &mut JSContext, graph: &mut HeapGraph) -> bool {
+    use std::io::{BufRead, BufReader};
+    use std::os::fd::FromRawFd;
+
     #[repr(i32)]
     #[expect(dead_code)]
     enum DumpHeapNurseryBehaviour {
@@ -348,39 +377,51 @@ fn dump_spidermonkey_heap_into_graph(cx: &mut JSContext, graph: &mut HeapGraph) 
         );
     }
 
-    let mut buf: *mut libc::c_char = std::ptr::null_mut();
-    let mut size: libc::size_t = 0;
+    let mut fds: [libc::c_int; 2] = [-1, -1];
+    if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
+        return false;
+    }
+    let read_fd = fds[0];
+    let write_fd = fds[1];
 
-    let fp = unsafe { libc::open_memstream(&mut buf, &mut size) };
-    if fp.is_null() {
+    let write_fp = unsafe { libc::fdopen(write_fd, c"w".as_ptr()) };
+    if write_fp.is_null() {
+        unsafe {
+            libc::close(read_fd);
+            libc::close(write_fd);
+        }
         return false;
     }
 
-    unsafe {
-        js_dump_heap(
-            cx.raw_cx(),
-            fp,
-            DumpHeapNurseryBehaviour::CollectNurseryBeforeDump,
-            None,
-        );
-        libc::fclose(fp);
-    }
+    // Read end is owned by a scoped reader thread that incrementally parses lines
+    // while `js::DumpHeap` writes to the pipe on the script thread.
+    let read_file = unsafe { std::fs::File::from_raw_fd(read_fd) };
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            let mut reader = BufReader::with_capacity(64 * 1024, read_file);
+            let mut parser = DumpHeapStreamParser::new(graph);
+            let mut line = String::new();
+            loop {
+                line.clear();
+                match reader.read_line(&mut line) {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => parser.feed_line(&line, graph),
+                }
+            }
+        });
 
-    if buf.is_null() {
-        return false;
-    }
+        unsafe {
+            js_dump_heap(
+                cx.raw_cx(),
+                write_fp,
+                DumpHeapNurseryBehaviour::IgnoreNurseryObjects,
+                None,
+            );
+            libc::fclose(write_fp);
+        }
+    });
 
-    let parsed = {
-        let bytes = unsafe { std::slice::from_raw_parts(buf as *const u8, size) };
-        let text = String::from_utf8_lossy(bytes);
-        parse_dump_heap_into_graph(&text, graph);
-        true
-    };
-
-    unsafe {
-        libc::free(buf as *mut libc::c_void);
-    }
-    parsed
+    true
 }
 
 #[cfg(not(all(target_os = "linux", target_env = "gnu")))]

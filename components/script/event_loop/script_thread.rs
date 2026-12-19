@@ -2281,8 +2281,8 @@ impl ScriptThread {
             DevtoolScriptControlMsg::DropTimelineMarkers(id, marker_types) => {
                 devtools::handle_drop_timeline_markers(&documents, id, marker_types)
             },
-            DevtoolScriptControlMsg::GetMemoryMeasurement(id, reply) => {
-                devtools::handle_get_memory_measurement(cx, &documents, id, reply)
+            DevtoolScriptControlMsg::GetMemoryMeasurement(id, lightweight, reply) => {
+                devtools::handle_get_memory_measurement(cx, &documents, id, lightweight, reply)
             },
             DevtoolScriptControlMsg::GetHeapDiagnostic(_id, reply) => {
                 devtools::handle_get_heap_diagnostic(cx, &documents, reply)

@@ -359,7 +359,7 @@ impl Emitter {
                 type_: "memory".to_owned(),
                 from: memory_actor.name().into(),
                 delta: HighResolutionStamp::new(self.start_stamp, end_time),
-                measurement: memory_actor.measure(),
+                measurement: memory_actor.measure_lightweight(),
             };
             self.stream.write_json_packet(&memory_reply)?;
         }

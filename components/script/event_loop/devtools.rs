@@ -165,6 +165,7 @@ pub(crate) fn handle_get_memory_measurement(
     cx: &mut JSContext,
     documents: &DocumentCollection,
     pipeline: PipelineId,
+    lightweight: bool,
     reply: GenericSender<Option<TimelineMemoryMeasurement>>,
 ) {
     let Some(document) = documents.find_document(pipeline) else {
@@ -173,39 +174,64 @@ pub(crate) fn handle_get_memory_measurement(
     };
 
     let js_start = Instant::now();
-    let js_gc_bytes = unsafe { JS_GetGCParameter(cx, JSGCParamKey::JSGC_BYTES) } as u64;
-    let js_milliseconds = js_start.elapsed().as_secs_f64() * 1000.0;
-
-    let non_js_start = Instant::now();
-    let mut reports = vec![];
-    perform_memory_report(|ops| {
-        document.window().layout().collect_reports(&mut reports, ops);
-        let _ = document.collect_reports(&mut reports, ops);
-    });
-
-    let mut dom_size = 0u64;
-    let mut style_size = 0u64;
-    let mut other_size = 0u64;
-    for report in &reports {
-        let size = report.size as u64;
-        if report
-            .path
-            .iter()
-            .any(|seg| seg.contains("style") || seg.contains("layout"))
-        {
-            style_size = style_size.saturating_add(size);
-        } else if report.path.iter().any(|seg| seg.contains("dom")) {
-            dom_size = dom_size.saturating_add(size);
+    let (js_gc_bytes, js_malloc_bytes) = if lightweight {
+        // O(1) periodic sampling: only read GC heap bytes without walking the JS runtime.
+        let gc_bytes = unsafe { JS_GetGCParameter(cx, JSGCParamKey::JSGC_BYTES) } as u64;
+        (gc_bytes, 0u64)
+    } else {
+        let mut stats = unsafe { std::mem::zeroed() };
+        if unsafe { js::rust::wrappers2::CollectServoSizes(cx, &mut stats, None) } {
+            (stats.gcHeapUsed as u64, stats.mallocHeap as u64)
         } else {
-            other_size = other_size.saturating_add(size);
+            let gc_bytes = unsafe { JS_GetGCParameter(cx, JSGCParamKey::JSGC_BYTES) } as u64;
+            (gc_bytes, 0u64)
         }
-    }
-    let non_js_milliseconds = non_js_start.elapsed().as_secs_f64() * 1000.0;
+    };
+    let js_milliseconds = js_start.elapsed().as_secs_f64() * 1000.0;
+    let live_trusted_dom_refs = LiveDOMReferences::live_count() as u64;
+
+    let (dom_size, style_size, other_size, non_js_milliseconds) = if lightweight {
+        // O(1) periodic sampling: skip walking the full DOM/layout trees to avoid
+        // observer effect during timeline recording.
+        (0, 0, 0, 0.0)
+    } else {
+        let non_js_start = Instant::now();
+        let mut reports = vec![];
+        perform_memory_report(|ops| {
+            document.window().layout().collect_reports(&mut reports, ops);
+            let _ = document.collect_reports(&mut reports, ops);
+        });
+
+        let mut dom_size = 0u64;
+        let mut style_size = 0u64;
+        let mut other_size = 0u64;
+        for report in &reports {
+            let size = report.size as u64;
+            if report
+                .path
+                .iter()
+                .any(|seg| seg.contains("style") || seg.contains("layout"))
+            {
+                style_size = style_size.saturating_add(size);
+            } else if report.path.iter().any(|seg| seg.contains("dom")) {
+                dom_size = dom_size.saturating_add(size);
+            } else {
+                other_size = other_size.saturating_add(size);
+            }
+        }
+        (
+            dom_size,
+            style_size,
+            other_size,
+            non_js_start.elapsed().as_secs_f64() * 1000.0,
+        )
+    };
+
     let total_size = js_gc_bytes
+        .saturating_add(js_malloc_bytes)
         .saturating_add(dom_size)
         .saturating_add(style_size)
         .saturating_add(other_size);
-    let live_trusted_dom_refs = LiveDOMReferences::live_count() as u64;
 
     profile_traits::counter_event!(
         "devtools.memory_sample",
@@ -213,13 +239,16 @@ pub(crate) fn handle_get_memory_measurement(
         audience = profile_traits::audience::BOTH,
         value = total_size,
         js_gc_bytes = js_gc_bytes,
+        js_malloc_bytes = js_malloc_bytes,
         dom_size = dom_size,
         style_size = style_size,
-        live_trusted_dom_refs = live_trusted_dom_refs
+        live_trusted_dom_refs = live_trusted_dom_refs,
+        lightweight = lightweight
     );
 
     let _ = reply.send(Some(TimelineMemoryMeasurement {
         js_gc_bytes,
+        js_malloc_bytes,
         dom_size,
         style_size,
         other_size,
