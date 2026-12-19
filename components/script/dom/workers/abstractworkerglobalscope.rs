@@ -4,9 +4,14 @@
 
 #![cfg_attr(crown, allow(crown::jscontext_first_arg))]
 
+use std::cell::Cell;
+use std::time::Duration;
+
 use crossbeam_channel::{Receiver, Select};
 #[cfg(feature = "devtools")]
 use devtools_traits::DevtoolScriptControlMsg;
+use js::jsapi::{GCOptions, GCReason};
+use js::rust::wrappers2::{NonIncrementalGC, PrepareForFullGC};
 use rustc_hash::FxHashSet;
 use script_bindings::reflector::DomObject;
 use servo_base::generic_channel::RoutedReceiver;
@@ -19,6 +24,28 @@ use crate::dom::worker::TrustedWorkerAddress;
 use crate::dom::workerglobalscope::WorkerGlobalScope;
 use crate::realms::enter_auto_realm;
 use crate::tasks::task_queue::{QueuedTaskConversion, TaskQueue};
+
+/// How long a worker has to be idle before it runs a shrinking GC. A worker's JS
+/// runtime otherwise only collects when it allocates, so memory it used while busy
+/// (its grown nursery, empty GC chunks) stays resident for as long as it lives.
+/// Gecko uses the same delay (`IDLE_GC_TIMER_DELAY_SEC`).
+const IDLE_GC_DELAY: Duration = Duration::from_secs(5);
+
+thread_local! {
+    /// Whether this worker thread has run anything since its last idle GC. It starts
+    /// as true because the worker's script has run before its event loop starts.
+    static NEEDS_IDLE_GC: Cell<bool> = const { Cell::new(true) };
+}
+
+/// Collect everything and give empty GC chunks and unused nursery space back to the
+/// system, like Gecko's idle GC for workers.
+#[expect(unsafe_code)]
+fn run_idle_gc(cx: &mut js::context::JSContext) {
+    unsafe {
+        PrepareForFullGC(cx);
+        NonIncrementalGC(cx, GCOptions::Shrink, GCReason::DOM_WORKER);
+    }
+}
 
 pub(crate) trait WorkerEventLoopMethods {
     type WorkerMsg: QueuedTaskConversion + Send;
@@ -83,7 +110,19 @@ pub(crate) fn run_worker_event_loop<T, WorkerMsg, Event>(
     let lifetime_receiver = scope.lifetime_wake_receiver();
     let lifetime_index = select.recv(&lifetime_receiver);
 
-    let operation = select.select();
+    let operation = if NEEDS_IDLE_GC.get() {
+        match select.select_timeout(IDLE_GC_DELAY) {
+            Ok(operation) => operation,
+            Err(_) => {
+                NEEDS_IDLE_GC.set(false);
+                run_idle_gc(cx);
+                return;
+            },
+        }
+    } else {
+        select.select()
+    };
+    NEEDS_IDLE_GC.set(true);
     let event = match operation.index() {
         index if index == control_index => operation
             .recv(worker_scope.control_receiver())
