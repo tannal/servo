@@ -64,6 +64,12 @@ dbg.uncaughtExceptionHook = function(error) {
 };
 
 dbg.onNewScript = function(script) {
+    // NotifyNewSource ignores scripts without an introduction type. Avoid
+    // retaining those scripts (e.g. WebDriver evaluations) in the source map.
+    if (script.source.introductionType == null) {
+        return;
+    }
+
     // TODO: handle wasm (`script.source.introductionType == wasm`)
     sourceIdsToScripts.set(script.source.id, script);
     notifyNewSource({
