@@ -27,6 +27,19 @@ pub(crate) enum PageLoadStrategy {
     Normal,
 }
 
+impl PageLoadStrategy {
+    fn from_capabilities(capabilities: &mut Map<String, Value>) -> Self {
+        let strategy = capabilities
+            .entry("pageLoadStrategy")
+            .or_insert_with(|| json!("normal"));
+        match strategy.as_str() {
+            Some("none") => Self::None,
+            Some("eager") => Self::Eager,
+            _ => Self::Normal,
+        }
+    }
+}
+
 // Need a different implementation for ToString than Display
 #[expect(clippy::to_string_trait_impl)]
 impl ToString for PageLoadStrategy {
@@ -192,23 +205,7 @@ impl Handler {
         // TODO: flag is http by default for now
         // Step 9. If flags contains "http"
         // Step 9.1. Let strategy be the result of getting property "pageLoadStrategy" from capabilities.
-        match capabilities.get("pageLoadStrategy") {
-            // If strategy is a string, set the session's page loading strategy to strategy.
-            Some(strategy) => match strategy.to_string().as_str() {
-                "none" => session.page_loading_strategy = PageLoadStrategy::None,
-                "eager" => session.page_loading_strategy = PageLoadStrategy::Eager,
-                _ => session.page_loading_strategy = PageLoadStrategy::Normal,
-            },
-            // Otherwise, set the page loading strategy to normal and set a property of capabilities
-            // with name "pageLoadStrategy" and value "normal".
-            None => {
-                capabilities.insert(
-                    String::from("pageLoadStrategy"),
-                    json!(session.page_loading_strategy.to_string()),
-                );
-                session.page_loading_strategy = PageLoadStrategy::Normal;
-            },
-        }
+        session.page_loading_strategy = PageLoadStrategy::from_capabilities(capabilities);
 
         // Step 9.2. Let strictFileInteractability be the result of getting property
         // "strictFileInteractability" from capabilities
@@ -268,5 +265,34 @@ impl Handler {
         self.session = Some(session);
 
         Ok(id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn page_load_strategy_uses_the_negotiated_value() {
+        for (value, expected) in [
+            ("none", PageLoadStrategy::None),
+            ("eager", PageLoadStrategy::Eager),
+            ("normal", PageLoadStrategy::Normal),
+        ] {
+            let mut capabilities = Map::new();
+            capabilities.insert("pageLoadStrategy".into(), json!(value));
+            assert_eq!(
+                PageLoadStrategy::from_capabilities(&mut capabilities),
+                expected
+            );
+            assert_eq!(capabilities["pageLoadStrategy"], value);
+        }
+
+        let mut capabilities = Map::new();
+        assert_eq!(
+            PageLoadStrategy::from_capabilities(&mut capabilities),
+            PageLoadStrategy::Normal
+        );
+        assert_eq!(capabilities["pageLoadStrategy"], "normal");
     }
 }
